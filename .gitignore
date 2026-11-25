@@ -1,0 +1,16 @@
+# Entorno virtual y Python
+venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# Credenciales y variables de entorno
+.env
+
+# Base de datos SQLite (opcional ignorar o incluir, pero es bueno ignorar temporales)
+*.db-journal
+
+# Archivos de sistema y logs
+*.log
+.DS_Store
+Thumbs.db
