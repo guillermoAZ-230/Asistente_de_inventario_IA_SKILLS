@@ -511,9 +511,9 @@ with col_chat:
 
                 resp_l = respuesta.lower()
                 text_l = texto.lower()
-                if any(w in resp_l or w in text_l for w in ["crítica", "peligro", "no debe circular", "desbielar", "grúa", "urgencia alta", "fuga de líquido", "rechinido agudo"]):
+                if any(w in resp_l or w in text_l for w in ["crítica", "peligro", "no debe circular", "desbielar", "grúa", "urgencia alta", "fuga de líquido", "rechinido agudo", "¿confirmas", "advertencia", "requiere confirmación"]):
                     nuevo_estado = "preocupado"
-                elif any(w in resp_l for w in ["éxito", "registrado", "creada", "encontré", "guardado", "actualizada"]):
+                elif any(w in resp_l for w in ["éxito", "registrado", "creada", "encontré", "guardado", "actualizada", "agregada", "eliminada", "eliminado", "agregado"]):
                     nuevo_estado = "exito"
                 else:
                     nuevo_estado = "base"

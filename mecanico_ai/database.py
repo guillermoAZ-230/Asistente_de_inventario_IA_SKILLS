@@ -1,4 +1,5 @@
 import os
+import random
 import sqlite3
 from typing import Any, Dict, List, Optional
 
@@ -86,6 +87,61 @@ def listar_clientes(limit: int = 20) -> List[Dict[str, Any]]:
         return [dict(row) for row in cursor.fetchall()]
 
 
+def modificar_cliente(
+    cliente_id: int,
+    nombre: Optional[str] = None,
+    telefono: Optional[str] = None,
+    correo: Optional[str] = None,
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM clientes WHERE id = ?", (cliente_id,))
+        cliente = cursor.fetchone()
+        if not cliente:
+            return {"status": "error", "mensaje": f"Cliente con ID #{cliente_id} no existe."}
+
+        nuevo_nombre = nombre.strip() if nombre else cliente["nombre"]
+        nuevo_telefono = telefono.strip() if telefono is not None else cliente["telefono"]
+        nuevo_correo = correo.strip() if correo is not None else cliente["correo"]
+
+        cursor.execute(
+            "UPDATE clientes SET nombre = ?, telefono = ?, correo = ? WHERE id = ?",
+            (nuevo_nombre, nuevo_telefono, nuevo_correo, cliente_id),
+        )
+        conn.commit()
+
+    return {
+        "status": "ok",
+        "mensaje": f"Cliente #{cliente_id} modificado exitosamente.",
+        "nombre": nuevo_nombre,
+        "telefono": nuevo_telefono,
+        "correo": nuevo_correo,
+    }
+
+
+def eliminar_cliente(cliente_id: int, confirmado: bool = False) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT nombre FROM clientes WHERE id = ?", (cliente_id,))
+        cliente = cursor.fetchone()
+        if not cliente:
+            return {"status": "error", "mensaje": f"No se encontró cliente con ID #{cliente_id}."}
+
+        if not confirmado:
+            return {
+                "status": "requiere_confirmacion",
+                "operacion": "eliminar_cliente",
+                "cliente_id": cliente_id,
+                "nombre": cliente["nombre"],
+                "mensaje": f"ADVERTENCIA: ¿Confirmas eliminar permanentemente al cliente '{cliente['nombre']}' (ID #{cliente_id}) y sus vehículos? Responde 'Sí, confirmar' para proceder o 'Cancelar'.",
+            }
+
+        cursor.execute("DELETE FROM clientes WHERE id = ?", (cliente_id,))
+        conn.commit()
+
+    return {"status": "ok", "mensaje": f"Cliente '{cliente['nombre']}' (ID #{cliente_id}) eliminado correctamente."}
+
+
 # =====================================================
 # 2. GESTIÓN DE VEHÍCULOS
 # =====================================================
@@ -154,6 +210,66 @@ def listar_vehiculos(limit: int = 20) -> List[Dict[str, Any]]:
             (limit,),
         )
         return [dict(row) for row in cursor.fetchall()]
+
+
+def modificar_vehiculo(
+    vehiculo_id: int,
+    marca: Optional[str] = None,
+    modelo: Optional[str] = None,
+    anio: Optional[int] = None,
+    placas: Optional[str] = None,
+    color: Optional[str] = None,
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM vehiculos WHERE id = ?", (vehiculo_id,))
+        veh = cursor.fetchone()
+        if not veh:
+            return {"status": "error", "mensaje": f"Vehículo con ID #{vehiculo_id} no encontrado."}
+
+        nueva_marca = marca.strip() if marca else veh["marca"]
+        nuevo_modelo = modelo.strip() if modelo else veh["modelo"]
+        nuevo_anio = anio if anio is not None else veh["anio"]
+        nuevas_placas = placas.strip().upper() if placas else veh["placas"]
+        nuevo_color = color.strip() if color else veh["color"]
+
+        cursor.execute(
+            """
+            UPDATE vehiculos
+            SET marca = ?, modelo = ?, anio = ?, placas = ?, color = ?
+            WHERE id = ?
+            """,
+            (nueva_marca, nuevo_modelo, nuevo_anio, nuevas_placas, nuevo_color, vehiculo_id),
+        )
+        conn.commit()
+
+    return {
+        "status": "ok",
+        "mensaje": f"Vehículo #{vehiculo_id} modificado exitosamente.",
+        "vehiculo": f"{nueva_marca} {nuevo_modelo} ({nuevas_placas})",
+    }
+
+
+def eliminar_vehiculo(vehiculo_id: int, confirmado: bool = False) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT marca, modelo, placas FROM vehiculos WHERE id = ?", (vehiculo_id,))
+        veh = cursor.fetchone()
+        if not veh:
+            return {"status": "error", "mensaje": f"Vehículo con ID #{vehiculo_id} no encontrado."}
+
+        if not confirmado:
+            return {
+                "status": "requiere_confirmacion",
+                "operacion": "eliminar_vehiculo",
+                "vehiculo_id": vehiculo_id,
+                "mensaje": f"ADVERTENCIA: ¿Confirmas eliminar permanentemente el vehículo {veh['marca']} {veh['modelo']} ({veh['placas']}) y sus órdenes asociadas? Responde 'Sí, confirmar' para proceder o 'Cancelar'.",
+            }
+
+        cursor.execute("DELETE FROM vehiculos WHERE id = ?", (vehiculo_id,))
+        conn.commit()
+
+    return {"status": "ok", "mensaje": f"Vehículo {veh['marca']} {veh['modelo']} ({veh['placas']}) eliminado correctamente."}
 
 
 # =====================================================
@@ -225,6 +341,68 @@ def actualizar_estado_orden(orden_id: int, nuevo_estado: str) -> Dict[str, Any]:
     return {"status": "ok", "orden_id": orden_id, "nuevo_estado": estado_normalizado}
 
 
+def modificar_orden_servicio(
+    orden_id: int,
+    estado: Optional[str] = None,
+    descripcion_falla: Optional[str] = None,
+    costo_estimado: Optional[float] = None,
+    kilometraje: Optional[int] = None,
+    diagnostico_preliminar: Optional[str] = None,
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM ordenes_servicio WHERE id = ?", (orden_id,))
+        orden = cursor.fetchone()
+        if not orden:
+            return {"status": "error", "mensaje": f"Orden #{orden_id} no encontrada."}
+
+        nuevo_estado = estado.strip().lower() if estado else orden["estado"]
+        nueva_falla = descripcion_falla.strip() if descripcion_falla else orden["descripcion_falla"]
+        nuevo_costo = costo_estimado if costo_estimado is not None else orden["costo_estimado"]
+        nuevo_km = kilometraje if kilometraje is not None else orden["kilometraje"]
+        nuevo_diag = diagnostico_preliminar.strip() if diagnostico_preliminar else orden["diagnostico_preliminar"]
+
+        cursor.execute(
+            """
+            UPDATE ordenes_servicio
+            SET estado = ?, descripcion_falla = ?, costo_estimado = ?, kilometraje = ?, diagnostico_preliminar = ?, fecha_actualizacion = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (nuevo_estado, nueva_falla, nuevo_costo, nuevo_km, nuevo_diag, orden_id),
+        )
+        conn.commit()
+
+    return {
+        "status": "ok",
+        "mensaje": f"Orden #{orden_id} actualizada exitosamente.",
+        "orden_id": orden_id,
+        "estado": nuevo_estado,
+        "descripcion_falla": nueva_falla,
+    }
+
+
+def eliminar_orden_servicio(orden_id: int, confirmado: bool = False) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT id, descripcion_falla FROM ordenes_servicio WHERE id = ?", (orden_id,))
+        orden = cursor.fetchone()
+        if not orden:
+            return {"status": "error", "mensaje": f"Orden #{orden_id} no encontrada."}
+
+        if not confirmado:
+            return {
+                "status": "requiere_confirmacion",
+                "operacion": "eliminar_orden_servicio",
+                "orden_id": orden_id,
+                "mensaje": f"ADVERTENCIA: ¿Confirmas eliminar permanentemente la orden de servicio #{orden_id} ('{orden['descripcion_falla']}')? Responde 'Sí, confirmar' para proceder o 'Cancelar'.",
+            }
+
+        cursor.execute("DELETE FROM ordenes_servicio WHERE id = ?", (orden_id,))
+        conn.commit()
+
+    return {"status": "ok", "mensaje": f"Orden de servicio #{orden_id} eliminada correctamente."}
+
+
 def consultar_ordenes(estado: Optional[str] = None, criterio: Optional[str] = None) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
@@ -264,6 +442,116 @@ def consultar_inventario(producto_o_pieza: str) -> List[Dict[str, Any]]:
             (param, param, param),
         )
         return [dict(row) for row in cursor.fetchall()]
+
+
+def agregar_refaccion(
+    nombre: str,
+    stock: int = 0,
+    precio_unitario: float = 0.0,
+    categoria: Optional[str] = "General",
+    codigo: Optional[str] = None,
+    ubicacion: Optional[str] = "Almacén",
+) -> Dict[str, Any]:
+    """
+    Agrega una nueva refacción o producto al inventario.
+    El ID se genera automáticamente (AUTOINCREMENT).
+    Si no se proporciona un código, se genera uno único automáticamente.
+    """
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        
+        # Generar código automático si no se proporcionó
+        cod_final = codigo.strip().upper() if codigo else f"REF-{random.randint(1000, 9999)}"
+        
+        # Verificar que el código no colisione
+        cursor.execute("SELECT id FROM inventario WHERE codigo = ?", (cod_final,))
+        if cursor.fetchone():
+            cod_final = f"REF-{random.randint(10000, 99999)}"
+
+        cat_final = categoria.strip() if categoria else "General"
+        ubi_final = ubicacion.strip() if ubicacion else "Almacén"
+
+        cursor.execute(
+            """
+            INSERT INTO inventario (codigo, nombre, categoria, stock, precio_unitario, ubicacion)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (cod_final, nombre.strip(), cat_final, max(0, stock), max(0.0, precio_unitario), ubi_final),
+        )
+        producto_id = cursor.lastrowid
+        conn.commit()
+
+    return {
+        "status": "ok",
+        "mensaje": f"Refacción '{nombre}' agregada exitosamente al inventario con ID #{producto_id}.",
+        "producto_id": producto_id,
+        "codigo": cod_final,
+        "nombre": nombre,
+        "stock": stock,
+        "precio_unitario": precio_unitario,
+        "categoria": cat_final,
+    }
+
+
+def modificar_refaccion(
+    producto_id: int,
+    nombre: Optional[str] = None,
+    stock: Optional[int] = None,
+    precio_unitario: Optional[float] = None,
+    categoria: Optional[str] = None,
+    ubicacion: Optional[str] = None,
+) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM inventario WHERE id = ?", (producto_id,))
+        item = cursor.fetchone()
+        if not item:
+            return {"status": "error", "mensaje": f"Producto con ID #{producto_id} no existe en inventario."}
+
+        nuevo_nombre = nombre.strip() if nombre else item["nombre"]
+        nuevo_stock = stock if stock is not None else item["stock"]
+        nuevo_precio = precio_unitario if precio_unitario is not None else item["precio_unitario"]
+        nueva_cat = categoria.strip() if categoria else item["categoria"]
+        nueva_ubi = ubicacion.strip() if ubicacion else item["ubicacion"]
+
+        cursor.execute(
+            """
+            UPDATE inventario
+            SET nombre = ?, stock = ?, precio_unitario = ?, categoria = ?, ubicacion = ?
+            WHERE id = ?
+            """,
+            (nuevo_nombre, nuevo_stock, nuevo_precio, nueva_cat, nueva_ubi, producto_id),
+        )
+        conn.commit()
+
+    return {
+        "status": "ok",
+        "mensaje": f"Refacción #{producto_id} '{nuevo_nombre}' actualizada.",
+        "stock": nuevo_stock,
+        "precio": nuevo_precio,
+    }
+
+
+def eliminar_refaccion(producto_id: int, confirmado: bool = False) -> Dict[str, Any]:
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT codigo, nombre FROM inventario WHERE id = ?", (producto_id,))
+        item = cursor.fetchone()
+        if not item:
+            return {"status": "error", "mensaje": f"Producto con ID #{producto_id} no existe."}
+
+        if not confirmado:
+            return {
+                "status": "requiere_confirmacion",
+                "operacion": "eliminar_refaccion",
+                "producto_id": producto_id,
+                "mensaje": f"ADVERTENCIA: ¿Confirmas eliminar la refacción '{item['nombre']}' ({item['codigo']}) del almacén? Responde 'Sí, confirmar' para proceder o 'Cancelar'.",
+            }
+
+        cursor.execute("DELETE FROM inventario WHERE id = ?", (producto_id,))
+        conn.commit()
+
+    return {"status": "ok", "mensaje": f"Refacción '{item['nombre']}' ({item['codigo']}) eliminada del inventario."}
 
 
 def registrar_movimiento_inventario(
