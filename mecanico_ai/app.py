@@ -12,7 +12,7 @@ from agent import MecanicoAgent
 from voice import VoiceTranscriber
 
 # ---------------------------------------------------------
-# CONFIGURACIÓN DE PÁGINA (WIDE + TEMA NOCTURNO)
+# CONFIGURACIÓN DE PÁGINA
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="Mecánico AI",
@@ -55,17 +55,17 @@ if "transcriber" not in st.session_state:
 if "avatar_state" not in st.session_state:
     st.session_state.avatar_state = "base"
 
-if "mostrar_avatar" not in st.session_state:
-    st.session_state.mostrar_avatar = True
+if "avatar_visible" not in st.session_state:
+    st.session_state.avatar_visible = True
 
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = [
         {
             "role": "assistant",
             "content": (
-                "Hola. Soy **Mecánico AI**, tu asistente de taller. "
-                "Puedes dictarme por voz o escribir para dar de alta clientes, registrar autos, "
-                "crear órdenes de servicio, consultar refacciones o pedirme un diagnóstico preliminar ante cualquier falla reportada."
+                "Hola. Soy **Kazuichi Soda**, tu asistente de taller automotriz. "
+                "Puedes dictarme por micrófono o escribirme para registrar clientes, vehículos, "
+                "crear órdenes de servicio, checar refacciones o diagnosticar cualquier falla que reporte un cliente."
             ),
         }
     ]
@@ -77,13 +77,13 @@ if "last_assistant_voice" not in st.session_state:
     st.session_state.last_assistant_voice = None
 
 # ---------------------------------------------------------
-# ESTILOS VISUALES (PALETA MIDNIGHT BLUE + CUADRÍCULA SUTIL + LUCES SUAVES)
+# ESTILOS CSS ESTILO DANGANGAME (MIDNIGHT NAVY + CIAN / AZUL SUTIL)
 # ---------------------------------------------------------
 CUSTOM_CSS = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@600;800&display=swap');
 
-/* Fondo Midnight Blue con cuadrícula sutil inspirada en DanganGame */
+/* Fondo Midnight con sutil cuadrícula estilo DanganGame */
 .stApp {
     background-color: #080d1a !important;
     background-image: 
@@ -97,145 +97,145 @@ CUSTOM_CSS = """
 header, footer { visibility: hidden !important; height: 0 !important; }
 .block-container {
     padding-top: 1.2rem !important;
-    padding-bottom: 2rem !important;
+    padding-bottom: 1.5rem !important;
     max-width: 98% !important;
 }
 
-/* Cabecera limpia y estilizada */
-.main-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    background: #0f172a;
-    border: 1px solid #1e293b;
+/* 1. Tarjeta del Avatar (Idéntica a la tarjeta izquierda de DanganGame) */
+.char-card {
+    background: #0c1322;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-top: 3px solid #38bdf8;
     border-radius: 10px;
-    padding: 12px 20px;
-    margin-bottom: 18px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-}
-
-.main-header-title {
-    font-size: 1.2rem;
-    font-weight: 700;
-    color: #f8fafc;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.main-header-subtitle {
-    font-size: 0.8rem;
-    color: #38bdf8;
-    font-family: 'JetBrains Mono', monospace;
-    font-weight: 500;
-}
-
-.status-badge {
-    background: rgba(16, 185, 129, 0.12);
-    border: 1px solid rgba(16, 185, 129, 0.35);
-    color: #34d399;
-    padding: 4px 12px;
-    border-radius: 20px;
-    font-size: 0.78rem;
-    font-family: 'JetBrains Mono', monospace;
-    font-weight: 600;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-/* Tarjeta del Avatar (Kazuichi Soda con zoom facial) */
-.avatar-card {
-    background: #0c1427;
-    border: 1px solid rgba(56, 189, 248, 0.3);
-    border-radius: 10px;
-    padding: 14px 16px;
+    padding: 20px 16px;
     text-align: center;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), inset 0 0 15px rgba(56, 189, 248, 0.05);
-    margin-bottom: 12px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), inset 0 0 15px rgba(56, 189, 248, 0.04);
+    height: 100%;
 }
 
+.char-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 1.15rem;
+    font-weight: 800;
+    color: #38bdf8;
+    letter-spacing: 1px;
+    margin-bottom: 2px;
+}
+
+.char-subtitle {
+    font-size: 0.76rem;
+    color: #94a3b8;
+    font-family: 'JetBrains Mono', monospace;
+    margin-bottom: 16px;
+}
+
+/* Aro de avatar con zoom centrado en la cara */
 .avatar-ring {
     width: 145px;
     height: 145px;
-    margin: 0 auto 10px auto;
+    margin: 0 auto 16px auto;
     border-radius: 50%;
     border: 3px solid #38bdf8;
-    box-shadow: 0 0 18px rgba(56, 189, 248, 0.4), inset 0 0 10px rgba(56, 189, 248, 0.2);
+    box-shadow: 0 0 20px rgba(56, 189, 248, 0.4), inset 0 0 10px rgba(56, 189, 248, 0.2);
     overflow: hidden;
+    background: #080d1a;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: #080d1a;
+    transition: all 0.3s ease;
 }
 
 .avatar-ring.preocupado {
     border-color: #f43f5e !important;
-    box-shadow: 0 0 20px rgba(244, 63, 94, 0.5), inset 0 0 10px rgba(244, 63, 94, 0.3) !important;
+    box-shadow: 0 0 22px rgba(244, 63, 94, 0.6), inset 0 0 10px rgba(244, 63, 94, 0.3) !important;
 }
 
 .avatar-ring.exito {
     border-color: #10b981 !important;
-    box-shadow: 0 0 20px rgba(16, 185, 129, 0.5), inset 0 0 10px rgba(16, 185, 129, 0.3) !important;
+    box-shadow: 0 0 22px rgba(16, 185, 129, 0.6), inset 0 0 10px rgba(16, 185, 129, 0.3) !important;
 }
 
-/* Zoom y centrado exacto en la cara de Kazuichi Soda */
 .avatar-img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    object-position: center 12%;
-    transform: scale(1.55);
-    transform-origin: center 18%;
+    object-position: center 10%;
+    transform: scale(1.6);
+    transform-origin: center 15%;
 }
 
-.avatar-name {
-    font-size: 1.05rem;
-    font-weight: 700;
-    color: #f1f5f9;
-    letter-spacing: 0.5px;
-    margin-bottom: 2px;
-}
-
-.avatar-role {
-    font-size: 0.76rem;
-    color: #38bdf8;
-    font-family: 'JetBrains Mono', monospace;
-    margin-bottom: 8px;
-}
-
-.avatar-status-pill {
+.status-pill {
     display: inline-block;
-    padding: 3px 12px;
-    border-radius: 14px;
-    font-size: 0.75rem;
+    padding: 5px 16px;
+    border-radius: 20px;
+    font-size: 0.78rem;
     font-family: 'JetBrains Mono', monospace;
     font-weight: 600;
+    letter-spacing: 0.5px;
+    margin-bottom: 16px;
 }
 
-.avatar-status-pill.base {
+.status-pill.base {
     background: rgba(56, 189, 248, 0.12);
     border: 1px solid rgba(56, 189, 248, 0.4);
     color: #38bdf8;
 }
 
-.avatar-status-pill.exito {
+.status-pill.exito {
     background: rgba(16, 185, 129, 0.12);
     border: 1px solid rgba(16, 185, 129, 0.4);
     color: #34d399;
 }
 
-.avatar-status-pill.preocupado {
+.status-pill.preocupado {
     background: rgba(244, 63, 94, 0.12);
     border: 1px solid rgba(244, 63, 94, 0.4);
     color: #fb7185;
 }
 
-/* Burbujas de Chat estilizadas */
-.chat-bubble-assistant {
+/* 2. Caja del Chat (Idéntica a la caja derecha de DanganGame) */
+.chat-box {
+    background: #0c1322;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+}
+
+/* Cabecera LOCAL del chat (al ancho exacto de la sección del chat) */
+.section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     background: #0f172a;
     border: 1px solid #1e293b;
-    border-left: 3px solid #38bdf8;
+    border-radius: 8px;
+    padding: 10px 16px;
+    margin-bottom: 12px;
+}
+
+.section-header-title {
+    font-family: 'Orbitron', sans-serif;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #38bdf8;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.status-online-dot {
+    color: #34d399;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+/* Mensajes con borde lateral distintivo */
+.chat-msg-assistant {
+    background: #0f172a;
+    border: 1px solid #1e293b;
+    border-left: 4px solid #38bdf8;
     border-radius: 8px;
     padding: 12px 16px;
     margin-bottom: 10px;
@@ -245,37 +245,35 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-.chat-bubble-user {
+.chat-msg-user {
     background: #131c31;
     border: 1px solid #1e293b;
-    border-right: 3px solid #0284c7;
+    border-right: 4px solid #0284c7;
     border-radius: 8px;
     padding: 12px 16px;
     margin-bottom: 10px;
     color: #e2e8f0;
     font-size: 0.94rem;
     line-height: 1.5;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
-.chat-sender-label {
+.msg-label {
     font-size: 0.72rem;
     font-family: 'JetBrains Mono', monospace;
     font-weight: 600;
     margin-bottom: 4px;
     text-transform: uppercase;
-    letter-spacing: 0.5px;
 }
 
-/* Botones con luz trasera azul suave (Elegante y no chillona) */
+/* Botones con luz trasera azul suave */
 div.stButton > button {
     background: #0f172a !important;
     color: #f8fafc !important;
     border: 1px solid #0284c7 !important;
     border-radius: 8px !important;
-    font-size: 0.88rem !important;
+    font-size: 0.86rem !important;
     font-weight: 600 !important;
-    padding: 8px 16px !important;
+    padding: 6px 14px !important;
     box-shadow: 0 3px 12px rgba(2, 132, 199, 0.25) !important;
     transition: all 0.2s ease !important;
 }
@@ -288,14 +286,13 @@ div.stButton > button:hover {
     transform: translateY(-1px);
 }
 
-/* Grabador de Audio e Inputs */
+/* Micrófono e Input */
 div[data-testid="stAudioInput"] {
     background: #0f172a !important;
     border: 1px solid rgba(56, 189, 248, 0.35) !important;
     border-radius: 8px !important;
     padding: 8px 12px !important;
     margin-bottom: 8px !important;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3) !important;
 }
 
 div[data-testid="stChatInput"] textarea {
@@ -306,11 +303,20 @@ div[data-testid="stChatInput"] textarea {
     font-size: 0.92rem !important;
 }
 
-/* Pestañas estilizadas */
+/* 3. Panel de Monitor del Taller */
+.monitor-box {
+    background: #0c1322;
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+    height: 100%;
+}
+
 .stTabs [data-baseweb="tab-list"] {
-    gap: 6px !important;
+    gap: 4px !important;
     background: #0f172a !important;
-    padding: 6px !important;
+    padding: 4px !important;
     border-radius: 8px !important;
     border: 1px solid #1e293b !important;
     margin-bottom: 12px !important;
@@ -320,11 +326,10 @@ div[data-testid="stChatInput"] textarea {
     background: transparent !important;
     border: none !important;
     color: #94a3b8 !important;
-    font-size: 0.88rem !important;
+    font-size: 0.85rem !important;
     font-weight: 600 !important;
-    padding: 8px 16px !important;
+    padding: 6px 12px !important;
     border-radius: 6px !important;
-    transition: all 0.2s ease !important;
 }
 
 .stTabs [aria-selected="true"] {
@@ -334,7 +339,6 @@ div[data-testid="stChatInput"] textarea {
     box-shadow: 0 2px 10px rgba(56, 189, 248, 0.2) !important;
 }
 
-/* Expansores y Tarjetas del Panel Derecho */
 div[data-testid="stExpander"] {
     background: #0f172a !important;
     border: 1px solid #1e293b !important;
@@ -346,7 +350,7 @@ div[data-testid="stExpander"] {
     background: #0f172a;
     border: 1px solid #1e293b;
     border-radius: 8px;
-    padding: 12px 14px;
+    padding: 10px 14px;
     margin-bottom: 8px;
     display: flex;
     justify-content: space-between;
@@ -365,75 +369,86 @@ ordenes_lista = db.consultar_ordenes()
 inventario_lista = db.listar_todo_inventario()
 
 # ---------------------------------------------------------
-# CABECERA LIMPIA (SIN BARRAS CONFUSAS)
+# LAYOUT DINÁMICO SEGÚN VISIBILIDAD DEL AVATAR
 # ---------------------------------------------------------
-st.markdown(
-    """
-    <div class="main-header">
-        <div>
-            <div class="main-header-title">🔧 MECÁNICO AI <span class="main-header-subtitle">· ASISTENTE DE TALLER</span></div>
-        </div>
-        <div class="status-badge">
-            ● SISTEMA CONECTADO
-        </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-# ---------------------------------------------------------
-# ESTRUCTURA DE 2 COLUMNAS SIMULTÁNEAS (CHAT + DATOS EN PARALELO)
-# ---------------------------------------------------------
-col_chat, col_tablero = st.columns([1.02, 0.98], gap="large")
+# Si el avatar está visible: 3 columnas (Avatar | Chat | Monitor del Taller)
+# Si el avatar está oculto:  2 columnas (Chat más amplio | Monitor del Taller)
+if st.session_state.avatar_visible:
+    col_avatar, col_chat, col_tablero = st.columns([0.25, 0.39, 0.36], gap="medium")
+else:
+    col_chat, col_tablero = st.columns([0.54, 0.46], gap="large")
 
 # =========================================================
-# COLUMNA IZQUIERDA: ASISTENTE Y CONSOLA DE CHAT / VOZ
+# COLUMNA 1: TARJETA DE KAZUICHI SODA (A LA IZQUIERDA DEL CHAT)
 # =========================================================
-with col_chat:
-    # Selector/desplegable para mostrar u ocultar el avatar según el gusto del usuario
-    col_tgl_avatar, col_btn_reset = st.columns([0.6, 0.4])
-    with col_tgl_avatar:
-        mostrar_avatar = st.toggle("Mostrar Asistente Visual", value=st.session_state.mostrar_avatar)
-        st.session_state.mostrar_avatar = mostrar_avatar
-    with col_btn_reset:
-        if st.button("🗑️ Limpiar Chat", use_container_width=True):
-            st.session_state.agent.reset_chat()
-            st.session_state.avatar_state = "base"
-            st.session_state.chat_history = [
-                {
-                    "role": "assistant",
-                    "content": "Conversación reiniciada. ¿En qué vehículo u orden trabajamos hoy?",
-                }
-            ]
-            st.session_state.last_assistant_voice = None
-            st.rerun()
-
-    # Tarjeta del Avatar (solo si está activada la opción)
-    if st.session_state.mostrar_avatar:
+if st.session_state.avatar_visible:
+    with col_avatar:
         estado_info = {
-            "base": ("base", "● OPERATIVO"),
-            "base2": ("base", "● COMUNICANDO..."),
+            "base": ("base", "● ESTADO: NORMAL"),
+            "base2": ("base", "● RESPONDIENDO..."),
             "exito": ("exito", "● TAREA COMPLETADA"),
             "preocupado": ("preocupado", "● ALERTA MECÁNICA"),
         }
-        css_clase, texto_estado = estado_info.get(st.session_state.avatar_state, ("base", "● OPERATIVO"))
+        css_clase, texto_estado = estado_info.get(st.session_state.avatar_state, ("base", "● ESTADO: NORMAL"))
         img_src = AVATAR_IMAGES.get(st.session_state.avatar_state) or AVATAR_IMAGES.get("base")
 
         st.markdown(
             f"""
-            <div class="avatar-card">
+            <div class="char-card">
+                <div class="char-title">KAZUICHI SODA</div>
+                <div class="char-subtitle">Mecánico Definitivo</div>
                 <div class="avatar-ring {css_clase}">
                     <img class="avatar-img" src="{img_src}" alt="Kazuichi Soda" />
                 </div>
-                <div class="avatar-name">Kazuichi Soda</div>
-                <div class="avatar-role">Asistente Técnico de Taller</div>
-                <div class="avatar-status-pill {css_clase}">{texto_estado}</div>
+                <div class="status-pill {css_clase}">{texto_estado}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
 
-    # Reproducción de voz en el navegador
+        st.write("")
+        if st.button("👁️ Ocultar Tarjeta", use_container_width=True):
+            st.session_state.avatar_visible = False
+            st.rerun()
+
+
+# =========================================================
+# COLUMNA 2: CONSOLA DE CHAT Y VOZ (AL CENTRO)
+# =========================================================
+with col_chat:
+    # Cabecera local (del ancho exacto del chat, como en la imagen)
+    col_h_title, col_h_toggle = st.columns([0.65, 0.35])
+    with col_h_title:
+        st.markdown(
+            """
+            <div class="section-header" style="margin-bottom:0px;">
+                <span class="section-header-title">👾 ASISTENTE VIRTUAL</span>
+                <span class="status-online-dot">● EN LÍNEA</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with col_h_toggle:
+        if not st.session_state.avatar_visible:
+            if st.button("👁️ Ver Avatar", use_container_width=True):
+                st.session_state.avatar_visible = True
+                st.rerun()
+        else:
+            if st.button("🗑️ Limpiar", use_container_width=True):
+                st.session_state.agent.reset_chat()
+                st.session_state.avatar_state = "base"
+                st.session_state.chat_history = [
+                    {
+                        "role": "assistant",
+                        "content": "Conversación reiniciada. ¿En qué vehículo trabajamos?",
+                    }
+                ]
+                st.session_state.last_assistant_voice = None
+                st.rerun()
+
+    st.write("")
+
+    # Reproducción de voz TTS
     if st.session_state.last_assistant_voice:
         texto_limpio = (
             st.session_state.last_assistant_voice.replace('"', '\\"')
@@ -456,15 +471,14 @@ with col_chat:
         )
 
     # Ventana de mensajes
-    chat_height = 360 if st.session_state.mostrar_avatar else 520
-    chat_container = st.container(height=chat_height)
+    chat_container = st.container(height=390)
     with chat_container:
         for msg in st.session_state.chat_history:
             if msg["role"] == "user":
                 st.markdown(
                     f"""
-                    <div class="chat-bubble-user">
-                        <div class="chat-sender-label" style="color:#38bdf8;">👤 RECEPCIONISTA</div>
+                    <div class="chat-msg-user">
+                        <div class="msg-label" style="color:#0284c7;">RECEPCIONISTA</div>
                         {msg["content"]}
                     </div>
                     """,
@@ -473,18 +487,18 @@ with col_chat:
             else:
                 st.markdown(
                     f"""
-                    <div class="chat-bubble-assistant">
-                        <div class="chat-sender-label" style="color:#38bdf8;">🔧 ASISTENTE MECÁNICO</div>
+                    <div class="chat-msg-assistant">
+                        <div class="msg-label" style="color:#38bdf8;">KAZUICHI SODA</div>
                         {msg["content"]}
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
 
-    # Micrófono en vivo
+    # Micrófono
     audio_capturado = st.audio_input("Hablar por micrófono", label_visibility="collapsed")
 
-    # Función para procesar y alternar expresiones del avatar
+    # Función para procesar y actualizar expresiones
     def procesar_entrada_usuario(texto: str):
         if not texto.strip():
             return
@@ -495,7 +509,6 @@ with col_chat:
             try:
                 respuesta = st.session_state.agent.procesar_mensaje(texto)
 
-                # Reacción de expresión del avatar
                 resp_l = respuesta.lower()
                 text_l = texto.lower()
                 if any(w in resp_l or w in text_l for w in ["crítica", "peligro", "no debe circular", "desbielar", "grúa", "urgencia alta", "fuga de líquido", "rechinido agudo"]):
@@ -527,7 +540,7 @@ with col_chat:
                     if texto_transcrito:
                         procesar_entrada_usuario(texto_transcrito)
                     else:
-                        st.warning("No se detectó voz en el audio.")
+                        st.warning("No se detectó voz clara en el audio.")
                 except Exception as e:
                     st.error(f"Error de transcripción: {e}")
 
@@ -538,14 +551,14 @@ with col_chat:
 
 
 # =========================================================
-# COLUMNA DERECHA: DATOS DEL TALLER EN PARALELO (SIEMPRE VISIBLE)
+# COLUMNA 3: MONITOR OPERATIVO DEL TALLER (A LA DERECHA)
 # =========================================================
 with col_tablero:
     st.markdown(
         """
-        <div style="font-size:0.95rem; font-weight:700; color:#f8fafc; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center;">
-            <span>📊 MONITOR DEL TALLER EN VIVO</span>
-            <span style="font-size:0.75rem; color:#94a3b8; font-family:'JetBrains Mono';">DATOS EN TIEMPO REAL</span>
+        <div class="section-header">
+            <span class="section-header-title" style="color:#f8fafc;">📊 MONITOR DEL TALLER</span>
+            <span class="status-online-dot" style="color:#38bdf8;">TIEMPO REAL</span>
         </div>
         """,
         unsafe_allow_html=True,
