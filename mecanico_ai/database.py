@@ -1,5 +1,6 @@
 import os
 import random
+import re
 import sqlite3
 from typing import Any, Dict, List, Optional
 
@@ -9,8 +10,23 @@ SCHEMA_PATH = os.path.join(os.path.dirname(__file__), "schema.sql")
 
 def get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA foreign_keys = ON;")
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def normalizar_placas(placas: Optional[str]) -> Optional[str]:
+    """
+    Limpia y formatea las placas agrupando cada 3 caracteres alfanuméricos con guion alto.
+    Ejemplo: 'ABC123D' -> 'ABC-123-D', 'abc 123' -> 'ABC-123', 'XYZ-998-A' -> 'XYZ-998-A'.
+    """
+    if not placas:
+        return None
+    limpia = re.sub(r"[^A-Za-z0-9]", "", str(placas)).upper()
+    if not limpia:
+        return None
+    bloques = [limpia[i:i+3] for i in range(0, len(limpia), 3)]
+    return "-".join(bloques)
 
 
 def init_db() -> None:
@@ -58,15 +74,36 @@ def init_db() -> None:
 # 1. GESTIÓN DE CLIENTES
 # =====================================================
 def registrar_cliente(nombre: str, telefono: Optional[str] = None, correo: Optional[str] = None) -> Dict[str, Any]:
+    if not nombre or not nombre.strip():
+        return {"status": "error", "mensaje": "El nombre del cliente es obligatorio."}
+
+    tel_clean = telefono.strip() if telefono and telefono.strip() else None
+    correo_clean = correo.strip() if correo and correo.strip() else None
+
+    # Regla: Nombre obligatorio, y teléfono o correo (cualquiera o ambos)
+    if not tel_clean and not correo_clean:
+        return {
+            "status": "error",
+            "mensaje": "El cliente debe contar con al menos un medio de contacto (teléfono o correo electrónico, o ambos).",
+        }
+
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
             "INSERT INTO clientes (nombre, telefono, correo) VALUES (?, ?, ?)",
-            (nombre.strip(), telefono, correo),
+            (nombre.strip(), tel_clean, correo_clean),
         )
         cliente_id = cursor.lastrowid
         conn.commit()
-    return {"status": "ok", "cliente_id": cliente_id, "nombre": nombre, "telefono": telefono}
+
+    return {
+        "status": "ok",
+        "mensaje": f"Cliente '{nombre.strip()}' registrado exitosamente con ID #{cliente_id}.",
+        "cliente_id": cliente_id,
+        "nombre": nombre.strip(),
+        "telefono": tel_clean,
+        "correo": correo_clean,
+    }
 
 
 def buscar_cliente(criterio: str) -> List[Dict[str, Any]]:
@@ -80,7 +117,7 @@ def buscar_cliente(criterio: str) -> List[Dict[str, Any]]:
         return [dict(row) for row in cursor.fetchall()]
 
 
-def listar_clientes(limit: int = 20) -> List[Dict[str, Any]]:
+def listar_clientes(limit: int = 50) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute("SELECT * FROM clientes ORDER BY id DESC LIMIT ?", (limit,))
@@ -100,9 +137,15 @@ def modificar_cliente(
         if not cliente:
             return {"status": "error", "mensaje": f"Cliente con ID #{cliente_id} no existe."}
 
-        nuevo_nombre = nombre.strip() if nombre else cliente["nombre"]
-        nuevo_telefono = telefono.strip() if telefono is not None else cliente["telefono"]
-        nuevo_correo = correo.strip() if correo is not None else cliente["correo"]
+        nuevo_nombre = nombre.strip() if nombre and nombre.strip() else cliente["nombre"]
+        nuevo_telefono = telefono.strip() if telefono is not None and telefono.strip() else cliente["telefono"]
+        nuevo_correo = correo.strip() if correo is not None and correo.strip() else cliente["correo"]
+
+        if not nuevo_telefono and not nuevo_correo:
+            return {
+                "status": "error",
+                "mensaje": "No se pueden eliminar ambos medios de contacto. Debe conservar al menos teléfono o correo.",
+            }
 
         cursor.execute(
             "UPDATE clientes SET nombre = ?, telefono = ?, correo = ? WHERE id = ?",
@@ -112,7 +155,8 @@ def modificar_cliente(
 
     return {
         "status": "ok",
-        "mensaje": f"Cliente #{cliente_id} modificado exitosamente.",
+        "mensaje": f"Cliente #{cliente_id} ('{nuevo_nombre}') actualizado exitosamente.",
+        "cliente_id": cliente_id,
         "nombre": nuevo_nombre,
         "telefono": nuevo_telefono,
         "correo": nuevo_correo,
@@ -146,58 +190,98 @@ def eliminar_cliente(cliente_id: int, confirmado: bool = False) -> Dict[str, Any
 # 2. GESTIÓN DE VEHÍCULOS
 # =====================================================
 def registrar_vehiculo(
-    cliente_id: int,
+    cliente_id: Any,
     marca: str,
     modelo: str,
+    placas: str,
     anio: Optional[int] = None,
-    placas: Optional[str] = None,
     color: Optional[str] = None,
 ) -> Dict[str, Any]:
+    # Validación de parámetros obligatorios
+    if not marca or not str(marca).strip():
+        return {"status": "error", "mensaje": "La marca del vehículo es obligatoria."}
+    if not modelo or not str(modelo).strip():
+        return {"status": "error", "mensaje": "El modelo del vehículo es obligatorio."}
+    if not placas or not str(placas).strip():
+        return {"status": "error", "mensaje": "Las placas del vehículo son obligatorias."}
+
+    placas_formateadas = normalizar_placas(placas)
+    if not placas_formateadas:
+        return {"status": "error", "mensaje": "Formato de placas no válido. Ingresa caracteres alfanuméricos."}
+
     with get_connection() as conn:
         cursor = conn.cursor()
-        # Verificar que el cliente exista
-        cursor.execute("SELECT nombre FROM clientes WHERE id = ?", (cliente_id,))
-        cliente = cursor.fetchone()
-        if not cliente:
-            return {"status": "error", "mensaje": f"No existe un cliente con el ID {cliente_id}"}
 
-        placas_clean = placas.strip().upper() if placas else None
+        # Resolver cliente_id si se pasó un nombre o string
+        c_id = None
+        if isinstance(cliente_id, int) or (isinstance(cliente_id, str) and cliente_id.isdigit()):
+            c_id = int(cliente_id)
+            cursor.execute("SELECT id, nombre FROM clientes WHERE id = ?", (c_id,))
+            cliente = cursor.fetchone()
+        else:
+            # Buscar cliente por nombre
+            cursor.execute("SELECT id, nombre FROM clientes WHERE nombre LIKE ? ORDER BY id DESC LIMIT 1", (f"%{str(cliente_id).strip()}%",))
+            cliente = cursor.fetchone()
+            if cliente:
+                c_id = cliente["id"]
+
+        if not cliente or not c_id:
+            return {
+                "status": "error",
+                "mensaje": f"No se encontró un cliente válido ('{cliente_id}'). Un vehículo no puede existir sin dueño.",
+            }
+
+        # Validar que las placas no estén duplicadas
+        cursor.execute("SELECT id, marca, modelo FROM vehiculos WHERE placas = ?", (placas_formateadas,))
+        existente = cursor.fetchone()
+        if existente:
+            return {
+                "status": "error",
+                "mensaje": f"Ya existe un vehículo registrado con las placas {placas_formateadas} ({existente['marca']} {existente['modelo']}).",
+            }
+
+        color_clean = color.strip() if color and str(color).strip() else None
+
         cursor.execute(
             """
             INSERT INTO vehiculos (cliente_id, marca, modelo, anio, placas, color)
             VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (cliente_id, marca.strip(), modelo.strip(), anio, placas_clean, color),
+            (c_id, marca.strip(), modelo.strip(), anio, placas_formateadas, color_clean),
         )
         vehiculo_id = cursor.lastrowid
         conn.commit()
 
     return {
         "status": "ok",
+        "mensaje": f"Vehículo {marca.strip()} {modelo.strip()} ({placas_formateadas}) registrado exitosamente con ID #{vehiculo_id}.",
         "vehiculo_id": vehiculo_id,
         "propietario": cliente["nombre"],
-        "vehiculo": f"{marca} {modelo} ({anio or 'S/A'})",
-        "placas": placas_clean,
+        "vehiculo": f"{marca.strip()} {modelo.strip()} ({anio or 'S/A'})",
+        "placas": placas_formateadas,
+        "color": color_clean,
     }
 
 
 def buscar_vehiculo(criterio: str) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
+        criterio_placa = normalizar_placas(criterio) or criterio
         param = f"%{criterio.strip()}%"
+        param_placa = f"%{criterio_placa.strip()}%"
         cursor.execute(
             """
             SELECT v.*, c.nombre as propietario, c.telefono as telefono_propietario
             FROM vehiculos v
             JOIN clientes c ON v.cliente_id = c.id
-            WHERE v.placas LIKE ? OR v.marca LIKE ? OR v.modelo LIKE ? OR c.nombre LIKE ?
+            WHERE v.placas LIKE ? OR v.placas LIKE ? OR v.marca LIKE ? OR v.modelo LIKE ? OR c.nombre LIKE ?
             """,
-            (param, param, param, param),
+            (param, param_placa, param, param, param),
         )
         return [dict(row) for row in cursor.fetchall()]
 
 
-def listar_vehiculos(limit: int = 20) -> List[Dict[str, Any]]:
+def listar_vehiculos(limit: int = 50) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         cursor.execute(
@@ -213,7 +297,8 @@ def listar_vehiculos(limit: int = 20) -> List[Dict[str, Any]]:
 
 
 def modificar_vehiculo(
-    vehiculo_id: int,
+    vehiculo_id: Optional[int] = None,
+    placas_identificador: Optional[str] = None,
     marca: Optional[str] = None,
     modelo: Optional[str] = None,
     anio: Optional[int] = None,
@@ -222,16 +307,34 @@ def modificar_vehiculo(
 ) -> Dict[str, Any]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM vehiculos WHERE id = ?", (vehiculo_id,))
-        veh = cursor.fetchone()
-        if not veh:
-            return {"status": "error", "mensaje": f"Vehículo con ID #{vehiculo_id} no encontrado."}
 
-        nueva_marca = marca.strip() if marca else veh["marca"]
-        nuevo_modelo = modelo.strip() if modelo else veh["modelo"]
+        # Localizar el vehículo por ID o por placas
+        veh = None
+        if vehiculo_id:
+            cursor.execute("SELECT * FROM vehiculos WHERE id = ?", (vehiculo_id,))
+            veh = cursor.fetchone()
+
+        if not veh and placas_identificador:
+            placa_norm = normalizar_placas(placas_identificador)
+            cursor.execute("SELECT * FROM vehiculos WHERE placas = ? OR placas LIKE ?", (placa_norm, f"%{placas_identificador.strip()}%"))
+            veh = cursor.fetchone()
+
+        if not veh:
+            return {"status": "error", "mensaje": "Vehículo no encontrado por ID ni por placas."}
+
+        v_id = veh["id"]
+        nueva_marca = marca.strip() if marca and str(marca).strip() else veh["marca"]
+        nuevo_modelo = modelo.strip() if modelo and str(modelo).strip() else veh["modelo"]
         nuevo_anio = anio if anio is not None else veh["anio"]
-        nuevas_placas = placas.strip().upper() if placas else veh["placas"]
-        nuevo_color = color.strip() if color else veh["color"]
+        nuevo_color = color.strip() if color and str(color).strip() else veh["color"]
+
+        nuevas_placas = veh["placas"]
+        if placas and str(placas).strip():
+            nuevas_placas = normalizar_placas(placas)
+            # Validar que no pertenezcan a otro auto
+            cursor.execute("SELECT id FROM vehiculos WHERE placas = ? AND id != ?", (nuevas_placas, v_id))
+            if cursor.fetchone():
+                return {"status": "error", "mensaje": f"Las placas {nuevas_placas} ya están asignadas a otro vehículo."}
 
         cursor.execute(
             """
@@ -239,14 +342,16 @@ def modificar_vehiculo(
             SET marca = ?, modelo = ?, anio = ?, placas = ?, color = ?
             WHERE id = ?
             """,
-            (nueva_marca, nuevo_modelo, nuevo_anio, nuevas_placas, nuevo_color, vehiculo_id),
+            (nueva_marca, nuevo_modelo, nuevo_anio, nuevas_placas, nuevo_color, v_id),
         )
         conn.commit()
 
     return {
         "status": "ok",
-        "mensaje": f"Vehículo #{vehiculo_id} modificado exitosamente.",
+        "mensaje": f"Vehículo #{v_id} ({nueva_marca} {nuevo_modelo} - {nuevas_placas}) actualizado con éxito. Color: {nuevo_color}.",
+        "vehiculo_id": v_id,
         "vehiculo": f"{nueva_marca} {nuevo_modelo} ({nuevas_placas})",
+        "color": nuevo_color,
     }
 
 
@@ -276,41 +381,65 @@ def eliminar_vehiculo(vehiculo_id: int, confirmado: bool = False) -> Dict[str, A
 # 3. ÓRDENES DE SERVICIO
 # =====================================================
 def crear_orden_servicio(
-    vehiculo_id: int,
-    descripcion_falla: str,
+    vehiculo_id: Optional[int] = None,
+    placas: Optional[str] = None,
+    descripcion_falla: str = "",
     kilometraje: Optional[int] = None,
     costo_estimado: float = 0.0,
     diagnostico_preliminar: Optional[str] = None,
 ) -> Dict[str, Any]:
+    if not descripcion_falla or not str(descripcion_falla).strip():
+        return {"status": "error", "mensaje": "La descripción de la falla o servicio es obligatoria."}
+
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute(
-            """
-            SELECT v.marca, v.modelo, v.placas, c.nombre as cliente
-            FROM vehiculos v
-            JOIN clientes c ON v.cliente_id = c.id
-            WHERE v.id = ?
-            """,
-            (vehiculo_id,),
-        )
-        veh = cursor.fetchone()
-        if not veh:
-            return {"status": "error", "mensaje": f"No se encontró vehículo con ID {vehiculo_id}"}
 
+        veh = None
+        if vehiculo_id:
+            cursor.execute(
+                """
+                SELECT v.id, v.marca, v.modelo, v.placas, c.nombre as cliente
+                FROM vehiculos v
+                JOIN clientes c ON v.cliente_id = c.id
+                WHERE v.id = ?
+                """,
+                (vehiculo_id,),
+            )
+            veh = cursor.fetchone()
+
+        if not veh and placas:
+            placa_norm = normalizar_placas(placas)
+            cursor.execute(
+                """
+                SELECT v.id, v.marca, v.modelo, v.placas, c.nombre as cliente
+                FROM vehiculos v
+                JOIN clientes c ON v.cliente_id = c.id
+                WHERE v.placas = ? OR v.placas LIKE ?
+                ORDER BY v.id DESC LIMIT 1
+                """,
+                (placa_norm, f"%{str(placas).strip()}%"),
+            )
+            veh = cursor.fetchone()
+
+        if not veh:
+            return {"status": "error", "mensaje": f"No se encontró vehículo con ID {vehiculo_id} ni con placas '{placas}'."}
+
+        v_id = veh["id"]
         cursor.execute(
             """
             INSERT INTO ordenes_servicio (vehiculo_id, descripcion_falla, diagnostico_preliminar, kilometraje, costo_estimado, estado)
             VALUES (?, ?, ?, ?, ?, 'recibido')
             """,
-            (vehiculo_id, descripcion_falla.strip(), diagnostico_preliminar, kilometraje, costo_estimado),
+            (v_id, descripcion_falla.strip(), diagnostico_preliminar, kilometraje, costo_estimado),
         )
         orden_id = cursor.lastrowid
         conn.commit()
 
     return {
         "status": "ok",
+        "mensaje": f"Orden de servicio #{orden_id} creada exitosamente para {veh['marca']} {veh['modelo']} ({veh['placas']}).",
         "orden_id": orden_id,
-        "vehiculo": f"{veh['marca']} {veh['modelo']} ({veh['placas'] or 'Sin placas'})",
+        "vehiculo": f"{veh['marca']} {veh['modelo']} ({veh['placas']})",
         "cliente": veh["cliente"],
         "falla": descripcion_falla,
         "diagnostico_preliminar": diagnostico_preliminar,
@@ -338,11 +467,12 @@ def actualizar_estado_orden(orden_id: int, nuevo_estado: str) -> Dict[str, Any]:
             return {"status": "error", "mensaje": f"Orden #{orden_id} no encontrada."}
         conn.commit()
 
-    return {"status": "ok", "orden_id": orden_id, "nuevo_estado": estado_normalizado}
+    return {"status": "ok", "mensaje": f"Orden #{orden_id} actualizada a estado '{estado_normalizado}'.", "orden_id": orden_id, "nuevo_estado": estado_normalizado}
 
 
 def modificar_orden_servicio(
-    orden_id: int,
+    orden_id: Optional[int] = None,
+    placas: Optional[str] = None,
     estado: Optional[str] = None,
     descripcion_falla: Optional[str] = None,
     costo_estimado: Optional[float] = None,
@@ -351,16 +481,34 @@ def modificar_orden_servicio(
 ) -> Dict[str, Any]:
     with get_connection() as conn:
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM ordenes_servicio WHERE id = ?", (orden_id,))
-        orden = cursor.fetchone()
-        if not orden:
-            return {"status": "error", "mensaje": f"Orden #{orden_id} no encontrada."}
 
-        nuevo_estado = estado.strip().lower() if estado else orden["estado"]
-        nueva_falla = descripcion_falla.strip() if descripcion_falla else orden["descripcion_falla"]
+        orden = None
+        if orden_id:
+            cursor.execute("SELECT * FROM ordenes_servicio WHERE id = ?", (orden_id,))
+            orden = cursor.fetchone()
+
+        if not orden and placas:
+            placa_norm = normalizar_placas(placas)
+            cursor.execute(
+                """
+                SELECT o.* FROM ordenes_servicio o
+                JOIN vehiculos v ON o.vehiculo_id = v.id
+                WHERE v.placas = ? OR v.placas LIKE ?
+                ORDER BY o.id DESC LIMIT 1
+                """,
+                (placa_norm, f"%{str(placas).strip()}%"),
+            )
+            orden = cursor.fetchone()
+
+        if not orden:
+            return {"status": "error", "mensaje": f"Orden no encontrada por ID ni por placas '{placas}'."}
+
+        o_id = orden["id"]
+        nuevo_estado = estado.strip().lower() if estado and str(estado).strip() else orden["estado"]
+        nueva_falla = descripcion_falla.strip() if descripcion_falla and str(descripcion_falla).strip() else orden["descripcion_falla"]
         nuevo_costo = costo_estimado if costo_estimado is not None else orden["costo_estimado"]
         nuevo_km = kilometraje if kilometraje is not None else orden["kilometraje"]
-        nuevo_diag = diagnostico_preliminar.strip() if diagnostico_preliminar else orden["diagnostico_preliminar"]
+        nuevo_diag = diagnostico_preliminar.strip() if diagnostico_preliminar and str(diagnostico_preliminar).strip() else orden["diagnostico_preliminar"]
 
         cursor.execute(
             """
@@ -368,14 +516,14 @@ def modificar_orden_servicio(
             SET estado = ?, descripcion_falla = ?, costo_estimado = ?, kilometraje = ?, diagnostico_preliminar = ?, fecha_actualizacion = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (nuevo_estado, nueva_falla, nuevo_costo, nuevo_km, nuevo_diag, orden_id),
+            (nuevo_estado, nueva_falla, nuevo_costo, nuevo_km, nuevo_diag, o_id),
         )
         conn.commit()
 
     return {
         "status": "ok",
-        "mensaje": f"Orden #{orden_id} actualizada exitosamente.",
-        "orden_id": orden_id,
+        "mensaje": f"Orden #{o_id} actualizada exitosamente. Estado: {nuevo_estado}.",
+        "orden_id": o_id,
         "estado": nuevo_estado,
         "descripcion_falla": nueva_falla,
     }
@@ -403,7 +551,12 @@ def eliminar_orden_servicio(orden_id: int, confirmado: bool = False) -> Dict[str
     return {"status": "ok", "mensaje": f"Orden de servicio #{orden_id} eliminada correctamente."}
 
 
-def consultar_ordenes(estado: Optional[str] = None, criterio: Optional[str] = None) -> List[Dict[str, Any]]:
+def consultar_ordenes(
+    estado: Optional[str] = None,
+    criterio: Optional[str] = None,
+    solo_activas: bool = False,
+    solo_terminadas: bool = False,
+) -> List[Dict[str, Any]]:
     with get_connection() as conn:
         cursor = conn.cursor()
         query = """
@@ -417,12 +570,18 @@ def consultar_ordenes(estado: Optional[str] = None, criterio: Optional[str] = No
         if estado:
             query += " AND o.estado = ?"
             params.append(estado.lower())
+        if solo_activas:
+            query += " AND o.estado IN ('recibido', 'en_proceso')"
+        if solo_terminadas:
+            query += " AND o.estado IN ('terminado', 'entregado')"
         if criterio:
-            query += " AND (c.nombre LIKE ? OR v.placas LIKE ? OR o.descripcion_falla LIKE ? OR o.id = ?)"
+            criterio_placa = normalizar_placas(criterio) or criterio
+            query += " AND (c.nombre LIKE ? OR v.placas LIKE ? OR v.placas LIKE ? OR o.descripcion_falla LIKE ? OR o.id = ?)"
             p = f"%{criterio}%"
-            params.extend([p, p, p, criterio if criterio.isdigit() else -1])
+            p_placa = f"%{criterio_placa}%"
+            params.extend([p, p, p_placa, p, criterio if criterio.isdigit() else -1])
 
-        query += " ORDER BY o.id DESC LIMIT 10"
+        query += " ORDER BY o.id DESC LIMIT 30"
         cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
 

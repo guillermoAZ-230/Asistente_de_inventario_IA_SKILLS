@@ -24,6 +24,9 @@ st.set_page_config(
 # Inicializar Base de Datos SQLite
 db.init_db()
 
+# PIN de seguridad esencial del taller (Modificable en .env o por defecto 1234)
+MASTER_PIN = os.environ.get("TALLER_PIN", "1234")
+
 # ---------------------------------------------------------
 # CARGA DE ASSETS EN BASE64 (AVATARES DE KAZUICHI SODA)
 # ---------------------------------------------------------
@@ -58,6 +61,9 @@ if "avatar_state" not in st.session_state:
 if "avatar_visible" not in st.session_state:
     st.session_state.avatar_visible = True
 
+if "toast_msg" not in st.session_state:
+    st.session_state.toast_msg = None
+
 if "chat_history" not in st.session_state:
     st.session_state.chat_history = [
         {
@@ -76,6 +82,11 @@ if "last_processed_audio_bytes" not in st.session_state:
 if "last_assistant_voice" not in st.session_state:
     st.session_state.last_assistant_voice = None
 
+# Mostrar toast pendiente si existe
+if st.session_state.toast_msg:
+    st.toast(st.session_state.toast_msg)
+    st.session_state.toast_msg = None
+
 # ---------------------------------------------------------
 # ESTILOS CSS ESTILO DANGANGAME (MIDNIGHT NAVY + CIAN / AZUL SUTIL)
 # ---------------------------------------------------------
@@ -83,7 +94,6 @@ CUSTOM_CSS = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Orbitron:wght@600;800&display=swap');
 
-/* Fondo Midnight con sutil cuadrícula estilo DanganGame */
 .stApp {
     background-color: #080d1a !important;
     background-image: 
@@ -101,7 +111,7 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     max-width: 98% !important;
 }
 
-/* 1. Tarjeta del Avatar (Idéntica a la tarjeta izquierda de DanganGame) */
+/* 1. Tarjeta del Avatar */
 .char-card {
     background: #0c1322;
     border: 1px solid rgba(56, 189, 248, 0.35);
@@ -110,7 +120,6 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     padding: 20px 16px;
     text-align: center;
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), inset 0 0 15px rgba(56, 189, 248, 0.04);
-    height: 100%;
 }
 
 .char-title {
@@ -129,7 +138,6 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     margin-bottom: 16px;
 }
 
-/* Aro de avatar con zoom centrado en la cara */
 .avatar-ring {
     width: 145px;
     height: 145px;
@@ -172,7 +180,7 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     font-family: 'JetBrains Mono', monospace;
     font-weight: 600;
     letter-spacing: 0.5px;
-    margin-bottom: 16px;
+    margin-bottom: 12px;
 }
 
 .status-pill.base {
@@ -193,16 +201,7 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     color: #fb7185;
 }
 
-/* 2. Caja del Chat (Idéntica a la caja derecha de DanganGame) */
-.chat-box {
-    background: #0c1322;
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    border-radius: 10px;
-    padding: 14px 16px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-}
-
-/* Cabecera LOCAL del chat (al ancho exacto de la sección del chat) */
+/* 2. Cabeceras Locales y Cajas */
 .section-header {
     display: flex;
     justify-content: space-between;
@@ -231,7 +230,7 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     font-weight: 600;
 }
 
-/* Mensajes con borde lateral distintivo */
+/* Mensajes de Chat */
 .chat-msg-assistant {
     background: #0f172a;
     border: 1px solid #1e293b;
@@ -286,7 +285,7 @@ div.stButton > button:hover {
     transform: translateY(-1px);
 }
 
-/* Micrófono e Input */
+/* Inputs de Audio y Chat */
 div[data-testid="stAudioInput"] {
     background: #0f172a !important;
     border: 1px solid rgba(56, 189, 248, 0.35) !important;
@@ -303,16 +302,7 @@ div[data-testid="stChatInput"] textarea {
     font-size: 0.92rem !important;
 }
 
-/* 3. Panel de Monitor del Taller */
-.monitor-box {
-    background: #0c1322;
-    border: 1px solid rgba(56, 189, 248, 0.35);
-    border-radius: 10px;
-    padding: 14px 16px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
-    height: 100%;
-}
-
+/* Estilos de Pestañas y Tablas */
 .stTabs [data-baseweb="tab-list"] {
     gap: 4px !important;
     background: #0f172a !important;
@@ -326,7 +316,7 @@ div[data-testid="stChatInput"] textarea {
     background: transparent !important;
     border: none !important;
     color: #94a3b8 !important;
-    font-size: 0.85rem !important;
+    font-size: 0.84rem !important;
     font-weight: 600 !important;
     padding: 6px 12px !important;
     border-radius: 6px !important;
@@ -356,30 +346,38 @@ div[data-testid="stExpander"] {
     justify-content: space-between;
     align-items: center;
 }
+
+/* Formularios de gestión manual */
+.crud-box {
+    background: #0b1120;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    padding: 14px;
+    margin-bottom: 14px;
+}
 </style>
 """
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 # ---------------------------------------------------------
-# DATOS EN VIVO DEL TALLER
+# CONSULTA FRESCA DE DATOS (GARANTIZA REACTIVIDAD EN TIEMPO REAL)
 # ---------------------------------------------------------
-vehiculos_lista = db.listar_vehiculos()
 clientes_lista = db.listar_clientes()
-ordenes_lista = db.consultar_ordenes()
+vehiculos_lista = db.listar_vehiculos()
+ordenes_activas = db.consultar_ordenes(solo_activas=True)
+ordenes_terminadas = db.consultar_ordenes(solo_terminadas=True)
 inventario_lista = db.listar_todo_inventario()
 
 # ---------------------------------------------------------
-# LAYOUT DINÁMICO SEGÚN VISIBILIDAD DEL AVATAR
+# LAYOUT DINÁMICO (Avatar | Chat | Monitor del Taller)
 # ---------------------------------------------------------
-# Si el avatar está visible: 3 columnas (Avatar | Chat | Monitor del Taller)
-# Si el avatar está oculto:  2 columnas (Chat más amplio | Monitor del Taller)
 if st.session_state.avatar_visible:
-    col_avatar, col_chat, col_tablero = st.columns([0.25, 0.39, 0.36], gap="medium")
+    col_avatar, col_chat, col_tablero = st.columns([0.24, 0.39, 0.37], gap="medium")
 else:
-    col_chat, col_tablero = st.columns([0.54, 0.46], gap="large")
+    col_chat, col_tablero = st.columns([0.53, 0.47], gap="large")
 
 # =========================================================
-# COLUMNA 1: TARJETA DE KAZUICHI SODA (A LA IZQUIERDA DEL CHAT)
+# COLUMNA 1: TARJETA DE KAZUICHI SODA (A LA IZQUIERDA)
 # =========================================================
 if st.session_state.avatar_visible:
     with col_avatar:
@@ -387,7 +385,7 @@ if st.session_state.avatar_visible:
             "base": ("base", "● ESTADO: NORMAL"),
             "base2": ("base", "● RESPONDIENDO..."),
             "exito": ("exito", "● TAREA COMPLETADA"),
-            "preocupado": ("preocupado", "● ALERTA MECÁNICA"),
+            "preocupado": ("preocupado", "● ALERTA DE SEGURIDAD"),
         }
         css_clase, texto_estado = estado_info.get(st.session_state.avatar_state, ("base", "● ESTADO: NORMAL"))
         img_src = AVATAR_IMAGES.get(st.session_state.avatar_state) or AVATAR_IMAGES.get("base")
@@ -416,7 +414,6 @@ if st.session_state.avatar_visible:
 # COLUMNA 2: CONSOLA DE CHAT Y VOZ (AL CENTRO)
 # =========================================================
 with col_chat:
-    # Cabecera local (del ancho exacto del chat, como en la imagen)
     col_h_title, col_h_toggle = st.columns([0.65, 0.35])
     with col_h_title:
         st.markdown(
@@ -440,7 +437,7 @@ with col_chat:
                 st.session_state.chat_history = [
                     {
                         "role": "assistant",
-                        "content": "Conversación reiniciada. ¿En qué vehículo trabajamos?",
+                        "content": "Conversación reiniciada. ¿En qué vehículo trabajamos hoy?",
                     }
                 ]
                 st.session_state.last_assistant_voice = None
@@ -448,7 +445,7 @@ with col_chat:
 
     st.write("")
 
-    # Reproducción de voz TTS
+    # Reproducción TTS en el navegador
     if st.session_state.last_assistant_voice:
         texto_limpio = (
             st.session_state.last_assistant_voice.replace('"', '\\"')
@@ -470,7 +467,7 @@ with col_chat:
             height=0,
         )
 
-    # Ventana de mensajes
+    # Ventana de mensajes de chat
     chat_container = st.container(height=390)
     with chat_container:
         for msg in st.session_state.chat_history:
@@ -498,7 +495,7 @@ with col_chat:
     # Micrófono
     audio_capturado = st.audio_input("Hablar por micrófono", label_visibility="collapsed")
 
-    # Función para procesar y actualizar expresiones
+    # Función unificada para procesar entrada con detección de éxito y alerta
     def procesar_entrada_usuario(texto: str):
         if not texto.strip():
             return
@@ -511,10 +508,14 @@ with col_chat:
 
                 resp_l = respuesta.lower()
                 text_l = texto.lower()
-                if any(w in resp_l or w in text_l for w in ["crítica", "peligro", "no debe circular", "desbielar", "grúa", "urgencia alta", "fuga de líquido", "rechinido agudo", "¿confirmas", "advertencia", "requiere confirmación"]):
+
+                # Detección de alerta o advertencia de seguridad
+                if any(w in resp_l or w in text_l for w in ["¿confirmas", "advertencia", "requiere confirmación", "peligro", "crítica", "no debe circular", "desbielar", "grúa"]):
                     nuevo_estado = "preocupado"
-                elif any(w in resp_l for w in ["éxito", "registrado", "creada", "encontré", "guardado", "actualizada", "agregada", "eliminada", "eliminado", "agregado"]):
+                # Detección de éxito en crear, actualizar o eliminar
+                elif any(w in resp_l for w in ["éxito", "exitosamente", "registrado", "creada", "actualizado", "actualizada", "modificado", "modificada", "eliminado", "eliminada", "agregada", "agregado"]):
                     nuevo_estado = "exito"
+                    st.session_state.toast_msg = "✅ Operación completada con éxito."
                 else:
                     nuevo_estado = "base"
 
@@ -527,7 +528,7 @@ with col_chat:
         st.session_state.last_assistant_voice = respuesta
         st.rerun()
 
-    # Procesar audio si es nuevo
+    # Procesar audio
     if audio_capturado is not None:
         audio_bytes = audio_capturado.getvalue()
         if audio_bytes != st.session_state.last_processed_audio_bytes:
@@ -564,58 +565,94 @@ with col_tablero:
         unsafe_allow_html=True,
     )
 
-    tab_ordenes, tab_vehiculos, tab_clientes, tab_inventario = st.tabs(
+    tab_ordenes, tab_vehiculos, tab_clientes, tab_inventario, tab_manual = st.tabs(
         [
             "📋 ÓRDENES",
             "🚗 VEHÍCULOS",
             "👥 CLIENTES",
             "📦 REFACCIONES",
+            "⚙️ GESTIÓN MANUAL",
         ]
     )
 
-    # 1. ÓRDENES DE SERVICIO
+    # =====================================================
+    # 1. ÓRDENES DIVIDIDAS (ACTIVAS EN RAMPA vs TERMINADAS)
+    # =====================================================
     with tab_ordenes:
-        if ordenes_lista:
-            for o in ordenes_lista:
-                color_estado = {
-                    "recibido": "#f59e0b",
-                    "en_proceso": "#38bdf8",
-                    "terminado": "#10b981",
-                    "entregado": "#94a3b8",
-                }.get(o["estado"], "#94a3b8")
+        subtab_activas, subtab_terminadas = st.tabs(
+            [
+                f"⚡ EN RAMPA / ACTIVAS ({len(ordenes_activas)})",
+                f"✅ TERMINADAS / HISTÓRICO ({len(ordenes_terminadas)})",
+            ]
+        )
 
-                with st.expander(
-                    f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({o['placas']}) — [{o['estado'].upper()}]",
-                    expanded=(o["id"] == ordenes_lista[0]["id"]),
-                ):
-                    st.markdown(f"**Propietario:** {o['cliente']} &nbsp;·&nbsp; **Teléfono:** `{o['telefono'] or 'Sin registrar'}`")
-                    st.markdown(f"**Falla Reportada:** {o['descripcion_falla']}")
-                    if o.get("diagnostico_preliminar"):
+        # Órdenes Activas
+        with subtab_activas:
+            if ordenes_activas:
+                for o in ordenes_activas:
+                    color_estado = "#f59e0b" if o["estado"] == "recibido" else "#38bdf8"
+                    placa_fmt = db.normalizar_placas(o["placas"]) or o["placas"]
+
+                    with st.expander(
+                        f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({placa_fmt}) — [{o['estado'].upper()}]",
+                        expanded=(o["id"] == ordenes_activas[0]["id"]),
+                    ):
+                        st.markdown(f"**Propietario:** {o['cliente']} &nbsp;·&nbsp; **Teléfono:** `{o['telefono'] or 'Sin registrar'}`")
+                        st.markdown(f"**Falla Reportada:** {o['descripcion_falla']}")
+                        if o.get("diagnostico_preliminar"):
+                            st.markdown(
+                                f"""
+                                <div style="background:#0b1120; border-left:3px solid #38bdf8; border-radius:4px; padding:8px 12px; margin:8px 0; font-size:0.88rem;">
+                                    <span style="color:#38bdf8; font-weight:600;">🔬 DIAGNÓSTICO TÉCNICO:</span><br>
+                                    <span style="color:#cbd5e1;">{o['diagnostico_preliminar']}</span>
+                                </div>
+                                """,
+                                unsafe_allow_html=True,
+                            )
                         st.markdown(
                             f"""
-                            <div style="background:#0b1120; border-left:3px solid #38bdf8; border-radius:4px; padding:8px 12px; margin:8px 0; font-size:0.88rem;">
-                                <span style="color:#38bdf8; font-weight:600;">🔬 DIAGNÓSTICO TÉCNICO PRELIMINAR:</span><br>
-                                <span style="color:#cbd5e1;">{o['diagnostico_preliminar']}</span>
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                                <span style="color:{color_estado}; font-weight:700; font-size:0.85rem; font-family:'JetBrains Mono';">● {o['estado'].upper()}</span>
+                                <span style="font-size:0.75rem; color:#64748b;">Ingreso: {o['fecha_ingreso']}</span>
                             </div>
                             """,
                             unsafe_allow_html=True,
                         )
-                    st.markdown(
-                        f"""
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
-                            <span style="color:{color_estado}; font-weight:700; font-size:0.85rem; font-family:'JetBrains Mono';">● {o['estado'].upper()}</span>
-                            <span style="font-size:0.75rem; color:#64748b;">Fecha ingreso: {o['fecha_ingreso']}</span>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
-        else:
-            st.info("No hay órdenes de servicio activas.")
+            else:
+                st.info("No hay órdenes de servicio activas en este momento.")
 
-    # 2. VEHÍCULOS
+        # Órdenes Terminadas / Entregadas
+        with subtab_terminadas:
+            if ordenes_terminadas:
+                for o in ordenes_terminadas:
+                    color_estado = "#10b981" if o["estado"] == "terminado" else "#94a3b8"
+                    placa_fmt = db.normalizar_placas(o["placas"]) or o["placas"]
+
+                    with st.expander(
+                        f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({placa_fmt}) — [{o['estado'].upper()}]",
+                        expanded=False,
+                    ):
+                        st.markdown(f"**Propietario:** {o['cliente']} &nbsp;·&nbsp; **Teléfono:** `{o['telefono'] or 'Sin registrar'}`")
+                        st.markdown(f"**Falla Atendida:** {o['descripcion_falla']}")
+                        st.markdown(
+                            f"""
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                                <span style="color:{color_estado}; font-weight:700; font-size:0.85rem; font-family:'JetBrains Mono';">● {o['estado'].upper()}</span>
+                                <span style="font-size:0.75rem; color:#64748b;">Ingreso: {o['fecha_ingreso']}</span>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+            else:
+                st.info("No hay órdenes finalizadas en el historial.")
+
+    # =====================================================
+    # 2. VEHÍCULOS (PLACAS SEPARADAS CADA 3 DÍGITOS)
+    # =====================================================
     with tab_vehiculos:
         if vehiculos_lista:
             for v in vehiculos_lista:
+                placa_fmt = db.normalizar_placas(v["placas"]) or v["placas"] or "SIN PLACAS"
                 st.markdown(
                     f"""
                     <div class="data-row">
@@ -626,7 +663,7 @@ with col_tablero:
                         </div>
                         <div>
                             <span style="background:#080d1a; border:1px solid #1e293b; border-radius:6px; padding:4px 10px; font-family:'JetBrains Mono'; color:#38bdf8; font-weight:600; font-size:0.88rem;">
-                                {v['placas'] or 'SIN PLACAS'}
+                                {placa_fmt}
                             </span>
                         </div>
                     </div>
@@ -636,7 +673,9 @@ with col_tablero:
         else:
             st.info("No hay vehículos registrados aún.")
 
-    # 3. CLIENTES
+    # =====================================================
+    # 3. CLIENTES (NOMBRE + AL MENOS UN MEDIO DE CONTACTO)
+    # =====================================================
     with tab_clientes:
         if clientes_lista:
             for c in clientes_lista:
@@ -659,7 +698,9 @@ with col_tablero:
         else:
             st.info("No hay clientes en el directorio.")
 
+    # =====================================================
     # 4. REFACCIONES EN ALMACÉN
+    # =====================================================
     with tab_inventario:
         if inventario_lista:
             datos_tabla = [
@@ -676,3 +717,282 @@ with col_tablero:
             st.dataframe(datos_tabla, use_container_width=True, height=420)
         else:
             st.info("Inventario vacío.")
+
+    # =====================================================
+    # 5. GESTIÓN MANUAL (CRUD 100% OFFLINE / 0 TOKENS)
+    # =====================================================
+    with tab_manual:
+        st.markdown(
+            """
+            <div style="font-size:0.82rem; color:#94a3b8; margin-bottom:10px;">
+                Panel de control directo en SQLite. Funciona sin consumir tokens ni depender de la API.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        crud_tab_cli, crud_tab_veh, crud_tab_ord, crud_tab_inv = st.tabs(
+            [
+                "👥 Clientes",
+                "🚗 Vehículos",
+                "📋 Órdenes",
+                "📦 Refacciones",
+            ]
+        )
+
+        # CRUD MANUAL: CLIENTES
+        with crud_tab_cli:
+            st.write("##### Alta de Cliente (Manual)")
+            c_nom = st.text_input("Nombre completo (*Obligatorio)", key="crud_c_nom")
+            c_col1, c_col2 = st.columns(2)
+            with c_col1:
+                c_tel = st.text_input("Teléfono (*Obligatorio tel o correo)", key="crud_c_tel")
+            with c_col2:
+                c_cor = st.text_input("Correo electrónico (*Obligatorio tel o correo)", key="crud_c_cor")
+
+            if st.button("Guardar Cliente", key="btn_crud_add_cli"):
+                res = db.registrar_cliente(nombre=c_nom, telefono=c_tel, correo=c_cor)
+                if res.get("status") == "ok":
+                    st.session_state.toast_msg = "✅ " + res["mensaje"]
+                    st.rerun()
+                else:
+                    st.error(res["mensaje"])
+
+            st.write("---")
+            st.write("##### Modificar o Eliminar Cliente")
+            if clientes_lista:
+                c_dict = {f"#{c['id']} - {c['nombre']}": c['id'] for c in clientes_lista}
+                c_sel = st.selectbox("Selecciona cliente a editar/borrar:", list(c_dict.keys()), key="crud_c_sel")
+                c_sel_id = c_dict[c_sel]
+                c_actual = next((c for c in clientes_lista if c['id'] == c_sel_id), None)
+
+                if c_actual:
+                    c_edit_nom = st.text_input("Editar Nombre", value=c_actual['nombre'], key="c_edit_nom")
+                    c_edit_tel = st.text_input("Editar Teléfono", value=c_actual['telefono'] or "", key="c_edit_tel")
+                    c_edit_cor = st.text_input("Editar Correo", value=c_actual['correo'] or "", key="c_edit_cor")
+
+                    btn_c1, btn_c2 = st.columns(2)
+                    with btn_c1:
+                        if st.button("Actualizar Cliente", key="btn_c_upd"):
+                            res = db.modificar_cliente(c_sel_id, nombre=c_edit_nom, telefono=c_edit_tel, correo=c_edit_cor)
+                            if res.get("status") == "ok":
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error(res["mensaje"])
+                    with btn_c2:
+                        c_pin_del = st.text_input("PIN de seguridad para eliminar:", type="password", key="c_pin_del", placeholder="1234")
+                        if st.button("Eliminar Cliente", key="btn_c_del"):
+                            if c_pin_del == MASTER_PIN:
+                                res = db.eliminar_cliente(c_sel_id, confirmado=True)
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error("PIN incorrecto. Ingrese el PIN de seguridad (1234).")
+
+        # CRUD MANUAL: VEHÍCULOS
+        with crud_tab_veh:
+            st.write("##### Alta de Vehículo (Manual)")
+            if clientes_lista:
+                v_cli_dict = {f"#{c['id']} - {c['nombre']}": c['id'] for c in clientes_lista}
+                v_propietario = st.selectbox("Dueño del vehículo (*Obligatorio):", list(v_cli_dict.keys()), key="crud_v_owner")
+                v_owner_id = v_cli_dict[v_propietario]
+
+                v_col1, v_col2 = st.columns(2)
+                with v_col1:
+                    v_marca = st.text_input("Marca (*Obligatorio)", placeholder="Nissan", key="crud_v_marca")
+                    v_placas = st.text_input("Placas (*Obligatorio)", placeholder="ABC123D", key="crud_v_placas")
+                with v_col2:
+                    v_modelo = st.text_input("Modelo (*Obligatorio)", placeholder="Versa", key="crud_v_modelo")
+                    v_color = st.text_input("Color (Opcional)", placeholder="Gris", key="crud_v_color")
+
+                v_anio = st.number_input("Año (Opcional)", min_value=1980, max_value=2030, value=2020, key="crud_v_anio")
+
+                if st.button("Registrar Vehículo", key="btn_crud_add_veh"):
+                    res = db.registrar_vehiculo(
+                        cliente_id=v_owner_id,
+                        marca=v_marca,
+                        modelo=v_modelo,
+                        placas=v_placas,
+                        anio=int(v_anio) if v_anio else None,
+                        color=v_color,
+                    )
+                    if res.get("status") == "ok":
+                        st.session_state.toast_msg = "✅ " + res["mensaje"]
+                        st.rerun()
+                    else:
+                        st.error(res["mensaje"])
+            else:
+                st.warning("Primero debes registrar al menos un cliente para poder asociar un vehículo.")
+
+            st.write("---")
+            st.write("##### Modificar o Eliminar Vehículo")
+            if vehiculos_lista:
+                v_dict = {f"#{v['id']} - {v['marca']} {v['modelo']} ({v['placas']})": v['id'] for v in vehiculos_lista}
+                v_sel = st.selectbox("Selecciona vehículo a editar/borrar:", list(v_dict.keys()), key="crud_v_sel")
+                v_sel_id = v_dict[v_sel]
+                v_act = next((v for v in vehiculos_lista if v['id'] == v_sel_id), None)
+
+                if v_act:
+                    v_e_marca = st.text_input("Marca", value=v_act['marca'], key="v_e_marca")
+                    v_e_modelo = st.text_input("Modelo", value=v_act['modelo'], key="v_e_modelo")
+                    v_e_placas = st.text_input("Placas", value=v_act['placas'] or "", key="v_e_placas")
+                    v_e_color = st.text_input("Color", value=v_act['color'] or "", key="v_e_color")
+
+                    btn_v1, btn_v2 = st.columns(2)
+                    with btn_v1:
+                        if st.button("Actualizar Vehículo", key="btn_v_upd"):
+                            res = db.modificar_vehiculo(
+                                vehiculo_id=v_sel_id,
+                                marca=v_e_marca,
+                                modelo=v_e_modelo,
+                                placas=v_e_placas,
+                                color=v_e_color,
+                            )
+                            if res.get("status") == "ok":
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error(res["mensaje"])
+                    with btn_v2:
+                        v_pin_del = st.text_input("PIN para eliminar auto:", type="password", key="v_pin_del", placeholder="1234")
+                        if st.button("Eliminar Vehículo", key="btn_v_del"):
+                            if v_pin_del == MASTER_PIN:
+                                res = db.eliminar_vehiculo(v_sel_id, confirmado=True)
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error("PIN de seguridad incorrecto.")
+
+        # CRUD MANUAL: ÓRDENES DE SERVICIO
+        with crud_tab_ord:
+            st.write("##### Crear Orden de Servicio (Manual)")
+            if vehiculos_lista:
+                o_veh_dict = {f"#{v['id']} · {v['marca']} {v['modelo']} ({v['placas']}) [Dueño: {v['propietario']}]": v['id'] for v in vehiculos_lista}
+                o_veh_sel = st.selectbox("Vehículo a ingresar (*Obligatorio):", list(o_veh_dict.keys()), key="crud_o_veh")
+                o_veh_id = o_veh_dict[o_veh_sel]
+
+                o_falla = st.text_area("Descripción de la falla reportada (*Obligatorio):", placeholder="Rechinido en frenos y afinación...", key="crud_o_falla")
+                o_c1, o_c2 = st.columns(2)
+                with o_c1:
+                    o_km = st.number_input("Kilometraje:", min_value=0, value=50000, key="crud_o_km")
+                with o_c2:
+                    o_costo = st.number_input("Presupuesto / Costo inicial ($):", min_value=0.0, value=0.0, key="crud_o_costo")
+
+                if st.button("Crear Orden de Servicio", key="btn_crud_add_ord"):
+                    res = db.crear_orden_servicio(
+                        vehiculo_id=o_veh_id,
+                        descripcion_falla=o_falla,
+                        kilometraje=int(o_km) if o_km else None,
+                        costo_estimado=float(o_costo),
+                    )
+                    if res.get("status") == "ok":
+                        st.session_state.toast_msg = "✅ " + res["mensaje"]
+                        st.rerun()
+                    else:
+                        st.error(res["mensaje"])
+            else:
+                st.warning("Debes registrar al menos un auto para levantar órdenes de servicio.")
+
+            st.write("---")
+            st.write("##### Modificar Estado o Eliminar Orden")
+            todas_ordenes = db.consultar_ordenes()
+            if todas_ordenes:
+                o_dict = {f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({o['placas']}) - [{o['estado'].upper()}]": o['id'] for o in todas_ordenes}
+                o_sel = st.selectbox("Selecciona orden a gestionar:", list(o_dict.keys()), key="crud_o_sel")
+                o_sel_id = o_dict[o_sel]
+                o_act = next((o for o in todas_ordenes if o['id'] == o_sel_id), None)
+
+                if o_act:
+                    estados_opts = ["recibido", "en_proceso", "terminado", "entregado"]
+                    idx_est = estados_opts.index(o_act['estado']) if o_act['estado'] in estados_opts else 0
+                    o_e_est = st.selectbox("Cambiar Estado:", estados_opts, index=idx_est, key="o_e_est")
+                    o_e_falla = st.text_area("Falla / Notas:", value=o_act['descripcion_falla'], key="o_e_falla")
+                    o_e_costo = st.number_input("Costo Estimado ($):", value=float(o_act['costo_estimado'] or 0.0), key="o_e_costo")
+
+                    btn_o1, btn_o2 = st.columns(2)
+                    with btn_o1:
+                        if st.button("Actualizar Orden", key="btn_o_upd"):
+                            res = db.modificar_orden_servicio(
+                                orden_id=o_sel_id,
+                                estado=o_e_est,
+                                descripcion_falla=o_e_falla,
+                                costo_estimado=o_e_costo,
+                            )
+                            if res.get("status") == "ok":
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error(res["mensaje"])
+                    with btn_o2:
+                        o_pin_del = st.text_input("PIN para eliminar orden:", type="password", key="o_pin_del", placeholder="1234")
+                        if st.button("Eliminar Orden", key="btn_o_del"):
+                            if o_pin_del == MASTER_PIN:
+                                res = db.eliminar_orden_servicio(o_sel_id, confirmado=True)
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error("PIN incorrecto.")
+
+        # CRUD MANUAL: REFACCIONES EN ALMACÉN
+        with crud_tab_inv:
+            st.write("##### Alta de Nueva Refacción (Manual)")
+            r_nom = st.text_input("Nombre de la refacción (*Obligatorio):", placeholder="Balatas cerámicas delanteras", key="crud_r_nom")
+            r_c1, r_c2 = st.columns(2)
+            with r_c1:
+                r_stock = st.number_input("Cantidad inicial en stock:", min_value=0, value=10, key="crud_r_stock")
+                r_cat = st.text_input("Categoría:", placeholder="Frenos / Suspensión / etc.", key="crud_r_cat")
+            with r_c2:
+                r_precio = st.number_input("Precio unitario ($):", min_value=0.0, value=500.0, key="crud_r_precio")
+                r_ubi = st.text_input("Ubicación en taller:", placeholder="Estante A1", key="crud_r_ubi")
+
+            if st.button("Guardar Refacción en Almacén", key="btn_crud_add_ref"):
+                res = db.agregar_refaccion(
+                    nombre=r_nom,
+                    stock=int(r_stock),
+                    precio_unitario=float(r_precio),
+                    categoria=r_cat,
+                    ubicacion=r_ubi,
+                )
+                if res.get("status") == "ok":
+                    st.session_state.toast_msg = "✅ " + res["mensaje"]
+                    st.rerun()
+                else:
+                    st.error(res["mensaje"])
+
+            st.write("---")
+            st.write("##### Ajustar Stock, Precio o Eliminar Refacción")
+            if inventario_lista:
+                r_dict = {f"#{i['id']} - {i['nombre']} ({i['codigo']}) [Stock: {i['stock']}]:": i['id'] for i in inventario_lista}
+                r_sel = st.selectbox("Selecciona refacción:", list(r_dict.keys()), key="crud_r_sel")
+                r_sel_id = r_dict[r_sel]
+                r_act = next((i for i in inventario_lista if i['id'] == r_sel_id), None)
+
+                if r_act:
+                    r_e_nom = st.text_input("Nombre Pieza", value=r_act['nombre'], key="r_e_nom")
+                    r_e_stk = st.number_input("Ajustar Stock", value=int(r_act['stock']), key="r_e_stk")
+                    r_e_prc = st.number_input("Ajustar Precio ($)", value=float(r_act['precio_unitario']), key="r_e_prc")
+
+                    btn_r1, btn_r2 = st.columns(2)
+                    with btn_r1:
+                        if st.button("Actualizar Pieza", key="btn_r_upd"):
+                            res = db.modificar_refaccion(
+                                producto_id=r_sel_id,
+                                nombre=r_e_nom,
+                                stock=int(r_e_stk),
+                                precio_unitario=float(r_e_prc),
+                            )
+                            if res.get("status") == "ok":
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error(res["mensaje"])
+                    with btn_r2:
+                        r_pin_del = st.text_input("PIN para eliminar refacción:", type="password", key="r_pin_del", placeholder="1234")
+                        if st.button("Eliminar Refacción", key="btn_r_del"):
+                            if r_pin_del == MASTER_PIN:
+                                res = db.eliminar_refaccion(r_sel_id, confirmado=True)
+                                st.session_state.toast_msg = "✅ " + res["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error("PIN incorrecto.")
