@@ -10,6 +10,7 @@ if CURRENT_DIR not in sys.path:
 from typing import Any, Dict, List
 import database as db
 from diagnostico import diagnosticar_falla_mecanica
+import ticket_generator as tg
 
 # Definición de las Tools para el Function Calling de Groq
 AGENT_TOOLS = [
@@ -187,7 +188,8 @@ AGENT_TOOLS = [
                     "placas": {"type": "string", "description": "Placas del vehículo a ingresar."},
                     "diagnostico_preliminar": {"type": "string", "description": "Diagnóstico preliminar técnico."},
                     "kilometraje": {"type": "integer", "description": "Kilometraje actual del auto."},
-                    "costo_estimado": {"type": "number", "description": "Presupuesto o costo estimado."},
+                    "costo_inicial": {"type": "number", "description": "Costo inicial o mano de obra base de la orden."},
+                    "costo_estimado": {"type": "number", "description": "Presupuesto estimado (alias de costo inicial)."},
                 },
                 "required": ["descripcion_falla"],
             },
@@ -197,7 +199,7 @@ AGENT_TOOLS = [
         "type": "function",
         "function": {
             "name": "modificar_orden_servicio",
-            "description": "Modifica una orden de servicio existente (estado, falla, costo estimado, kilometraje o diagnóstico). Se puede indicar orden_id o placas del vehículo.",
+            "description": "Modifica una orden de servicio existente (estado, falla, costo inicial, kilometraje o diagnóstico). Se puede indicar orden_id o placas del vehículo.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -209,6 +211,7 @@ AGENT_TOOLS = [
                         "description": "Nuevo estado de la orden.",
                     },
                     "descripcion_falla": {"type": "string", "description": "Nueva descripción de falla si aplica."},
+                    "costo_inicial": {"type": "number", "description": "Nuevo costo inicial o de mano de obra base."},
                     "costo_estimado": {"type": "number", "description": "Nuevo costo estimado si aplica."},
                     "kilometraje": {"type": "integer", "description": "Kilometraje actualizado si aplica."},
                     "diagnostico_preliminar": {"type": "string", "description": "Diagnóstico actualizado si aplica."},
@@ -232,6 +235,38 @@ AGENT_TOOLS = [
                     },
                 },
                 "required": ["orden_id", "nuevo_estado"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "agregar_refaccion_a_orden",
+            "description": "Agrega refacciones a una orden de servicio (por ID de orden o por placas del vehículo). Descuenta automáticamente las piezas del stock del inventario y recalcula el costo total de la orden sumándolas al costo inicial.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "orden_id": {"type": "integer", "description": "ID de la orden de servicio (opcional si se pasan placas)."},
+                    "placas": {"type": "string", "description": "Placas del vehículo para localizar su orden activa."},
+                    "refaccion_id": {"type": "integer", "description": "ID de la refacción en inventario (opcional si se pasa código o nombre)."},
+                    "codigo_o_nombre": {"type": "string", "description": "Código o nombre de la refacción a instalar."},
+                    "cantidad": {"type": "integer", "description": "Cantidad de unidades a instalar (por defecto 1)."},
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generar_ticket_pdf",
+            "description": "Genera el ticket o comprobante formal en PDF para una orden de servicio (por orden_id o placas). Incluye datos del cliente, vehículo, diagnóstico, desglose de refacciones y el costo total a pagar.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "orden_id": {"type": "integer", "description": "ID de la orden de servicio (opcional si se pasan placas)."},
+                    "placas": {"type": "string", "description": "Placas del vehículo para localizar su orden de servicio."},
+                },
             },
         },
     },
@@ -397,6 +432,18 @@ def ejecutar_skill(nombre_skill: str, argumentos: Dict[str, Any]) -> str:
             res = db.eliminar_orden_servicio(**argumentos)
         elif nombre_skill == "consultar_ordenes":
             res = db.consultar_ordenes(**argumentos)
+        elif nombre_skill == "agregar_refaccion_a_orden":
+            res = db.agregar_refaccion_a_orden(**argumentos)
+        elif nombre_skill == "generar_ticket_pdf":
+            o_id = argumentos.get("orden_id")
+            if not o_id and argumentos.get("placas"):
+                ords = db.consultar_ordenes(criterio=argumentos.get("placas"))
+                if ords:
+                    o_id = ords[0]["id"]
+            if not o_id:
+                res = {"status": "error", "mensaje": "Se requiere el ID de la orden o las placas del auto para generar su ticket."}
+            else:
+                res = tg.generar_ticket_pdf(orden_id=int(o_id))
 
         # Inventario
         elif nombre_skill == "agregar_refaccion":

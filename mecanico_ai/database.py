@@ -38,12 +38,43 @@ def init_db() -> None:
         cursor = conn.cursor()
         cursor.executescript(schema_sql)
 
-        # Migración segura: agregar columna diagnostico_preliminar si no existe
+        # Migración segura: agregar columnas si no existen
         try:
             cursor.execute("ALTER TABLE ordenes_servicio ADD COLUMN diagnostico_preliminar TEXT")
-            conn.commit()
         except sqlite3.OperationalError:
-            pass  # Ya existe la columna
+            pass
+
+        try:
+            cursor.execute("ALTER TABLE ordenes_servicio ADD COLUMN costo_inicial REAL DEFAULT 0.0")
+        except sqlite3.OperationalError:
+            pass
+
+        try:
+            cursor.execute("ALTER TABLE ordenes_servicio ADD COLUMN costo_total REAL DEFAULT 0.0")
+        except sqlite3.OperationalError:
+            pass
+
+        # Crear tabla de refacciones asignadas a órdenes si no existe
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS orden_refacciones (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                orden_id INTEGER NOT NULL,
+                refaccion_id INTEGER NOT NULL,
+                cantidad INTEGER NOT NULL DEFAULT 1,
+                precio_unitario REAL NOT NULL DEFAULT 0.0,
+                subtotal REAL NOT NULL DEFAULT 0.0,
+                fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (orden_id) REFERENCES ordenes_servicio(id) ON DELETE CASCADE,
+                FOREIGN KEY (refaccion_id) REFERENCES inventario(id)
+            )
+            """
+        )
+
+        # Inicializar costo_inicial y costo_total para órdenes previas
+        cursor.execute("UPDATE ordenes_servicio SET costo_inicial = costo_estimado WHERE costo_inicial IS NULL OR costo_inicial = 0.0")
+        cursor.execute("UPDATE ordenes_servicio SET costo_total = costo_inicial WHERE costo_total IS NULL OR costo_total = 0.0")
+        conn.commit()
 
         # Sembrar inventario inicial si no existe ninguno
         cursor.execute("SELECT COUNT(*) as total FROM inventario")
@@ -385,11 +416,19 @@ def crear_orden_servicio(
     placas: Optional[str] = None,
     descripcion_falla: str = "",
     kilometraje: Optional[int] = None,
-    costo_estimado: float = 0.0,
+    costo_estimado: Optional[float] = None,
+    costo_inicial: Optional[float] = None,
     diagnostico_preliminar: Optional[str] = None,
 ) -> Dict[str, Any]:
     if not descripcion_falla or not str(descripcion_falla).strip():
         return {"status": "error", "mensaje": "La descripción de la falla o servicio es obligatoria."}
+
+    # Definir costo inicial / base
+    c_ini = 0.0
+    if costo_inicial is not None:
+        c_ini = float(costo_inicial)
+    elif costo_estimado is not None:
+        c_ini = float(costo_estimado)
 
     with get_connection() as conn:
         cursor = conn.cursor()
@@ -427,22 +466,24 @@ def crear_orden_servicio(
         v_id = veh["id"]
         cursor.execute(
             """
-            INSERT INTO ordenes_servicio (vehiculo_id, descripcion_falla, diagnostico_preliminar, kilometraje, costo_estimado, estado)
-            VALUES (?, ?, ?, ?, ?, 'recibido')
+            INSERT INTO ordenes_servicio (vehiculo_id, descripcion_falla, diagnostico_preliminar, kilometraje, costo_estimado, costo_inicial, costo_total, estado)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'recibido')
             """,
-            (v_id, descripcion_falla.strip(), diagnostico_preliminar, kilometraje, costo_estimado),
+            (v_id, descripcion_falla.strip(), diagnostico_preliminar, kilometraje, c_ini, c_ini, c_ini),
         )
         orden_id = cursor.lastrowid
         conn.commit()
 
     return {
         "status": "ok",
-        "mensaje": f"Orden de servicio #{orden_id} creada exitosamente para {veh['marca']} {veh['modelo']} ({veh['placas']}).",
+        "mensaje": f"Orden de servicio #{orden_id} creada exitosamente para {veh['marca']} {veh['modelo']} ({veh['placas']}). Costo inicial: ${c_ini:.2f} MXN.",
         "orden_id": orden_id,
         "vehiculo": f"{veh['marca']} {veh['modelo']} ({veh['placas']})",
         "cliente": veh["cliente"],
         "falla": descripcion_falla,
         "diagnostico_preliminar": diagnostico_preliminar,
+        "costo_inicial": c_ini,
+        "costo_total": c_ini,
         "estado": "recibido",
     }
 
@@ -476,6 +517,7 @@ def modificar_orden_servicio(
     estado: Optional[str] = None,
     descripcion_falla: Optional[str] = None,
     costo_estimado: Optional[float] = None,
+    costo_inicial: Optional[float] = None,
     kilometraje: Optional[int] = None,
     diagnostico_preliminar: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -506,25 +548,39 @@ def modificar_orden_servicio(
         o_id = orden["id"]
         nuevo_estado = estado.strip().lower() if estado and str(estado).strip() else orden["estado"]
         nueva_falla = descripcion_falla.strip() if descripcion_falla and str(descripcion_falla).strip() else orden["descripcion_falla"]
-        nuevo_costo = costo_estimado if costo_estimado is not None else orden["costo_estimado"]
+        
+        # Actualización de costo inicial si se proporciona
+        costo_actual = orden["costo_inicial"] if "costo_inicial" in orden.keys() and orden["costo_inicial"] is not None else (orden["costo_estimado"] or 0.0)
+        if costo_inicial is not None:
+            nuevo_costo = float(costo_inicial)
+        elif costo_estimado is not None:
+            nuevo_costo = float(costo_estimado)
+        else:
+            nuevo_costo = costo_actual
+
         nuevo_km = kilometraje if kilometraje is not None else orden["kilometraje"]
         nuevo_diag = diagnostico_preliminar.strip() if diagnostico_preliminar and str(diagnostico_preliminar).strip() else orden["diagnostico_preliminar"]
 
         cursor.execute(
             """
             UPDATE ordenes_servicio
-            SET estado = ?, descripcion_falla = ?, costo_estimado = ?, kilometraje = ?, diagnostico_preliminar = ?, fecha_actualizacion = CURRENT_TIMESTAMP
+            SET estado = ?, descripcion_falla = ?, costo_estimado = ?, costo_inicial = ?, kilometraje = ?, diagnostico_preliminar = ?, fecha_actualizacion = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (nuevo_estado, nueva_falla, nuevo_costo, nuevo_km, nuevo_diag, o_id),
+            (nuevo_estado, nueva_falla, nuevo_costo, nuevo_costo, nuevo_km, nuevo_diag, o_id),
         )
         conn.commit()
 
+        # Recalcular total sumando refacciones existentes
+        nuevo_total = recalcular_costo_total_orden(o_id, conn)
+
     return {
         "status": "ok",
-        "mensaje": f"Orden #{o_id} actualizada exitosamente. Estado: {nuevo_estado}.",
+        "mensaje": f"Orden #{o_id} actualizada exitosamente. Estado: {nuevo_estado}, Costo inicial: ${nuevo_costo:.2f}, Costo total: ${nuevo_total:.2f}.",
         "orden_id": o_id,
         "estado": nuevo_estado,
+        "costo_inicial": nuevo_costo,
+        "costo_total": nuevo_total,
         "descripcion_falla": nueva_falla,
     }
 
@@ -545,10 +601,16 @@ def eliminar_orden_servicio(orden_id: int, confirmado: bool = False) -> Dict[str
                 "mensaje": f"ADVERTENCIA: ¿Confirmas eliminar permanentemente la orden de servicio #{orden_id} ('{orden['descripcion_falla']}')? Responde 'Sí, confirmar' para proceder o 'Cancelar'.",
             }
 
+        # Al eliminar orden, reintegrar stock de las refacciones asignadas
+        cursor.execute("SELECT refaccion_id, cantidad FROM orden_refacciones WHERE orden_id = ?", (orden_id,))
+        refs = cursor.fetchall()
+        for r in refs:
+            cursor.execute("UPDATE inventario SET stock = stock + ? WHERE id = ?", (r["cantidad"], r["refaccion_id"]))
+
         cursor.execute("DELETE FROM ordenes_servicio WHERE id = ?", (orden_id,))
         conn.commit()
 
-    return {"status": "ok", "mensaje": f"Orden de servicio #{orden_id} eliminada correctamente."}
+    return {"status": "ok", "mensaje": f"Orden de servicio #{orden_id} eliminada correctamente y refacciones reintegradas al almacén."}
 
 
 def consultar_ordenes(
@@ -560,7 +622,9 @@ def consultar_ordenes(
     with get_connection() as conn:
         cursor = conn.cursor()
         query = """
-            SELECT o.*, v.marca, v.modelo, v.placas, c.nombre as cliente, c.telefono
+            SELECT o.*, v.marca, v.modelo, v.placas, v.color, v.anio, c.nombre as cliente, c.telefono, c.correo,
+                   (SELECT COUNT(*) FROM orden_refacciones WHERE orden_id = o.id) as num_refacciones,
+                   (SELECT COALESCE(SUM(subtotal), 0.0) FROM orden_refacciones WHERE orden_id = o.id) as total_refacciones
             FROM ordenes_servicio o
             JOIN vehiculos v ON o.vehiculo_id = v.id
             JOIN clientes c ON v.cliente_id = c.id
@@ -581,9 +645,260 @@ def consultar_ordenes(
             p_placa = f"%{criterio_placa}%"
             params.extend([p, p, p_placa, p, criterio if criterio.isdigit() else -1])
 
-        query += " ORDER BY o.id DESC LIMIT 30"
+        query += " ORDER BY o.id DESC LIMIT 40"
         cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
+
+
+# =====================================================
+# 3.1. REFACCIONES EN ÓRDENES Y CÁLCULO DE COSTO TOTAL
+# =====================================================
+def recalcular_costo_total_orden(orden_id: int, conn: Optional[sqlite3.Connection] = None) -> float:
+    """Calcula costo_total = costo_inicial + suma de refacciones y actualiza la orden."""
+    should_close = False
+    if conn is None:
+        conn = get_connection()
+        should_close = True
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT costo_inicial, costo_estimado FROM ordenes_servicio WHERE id = ?", (orden_id,))
+        row = cursor.fetchone()
+        if not row:
+            return 0.0
+
+        c_ini = float(row["costo_inicial"] if row["costo_inicial"] is not None else (row["costo_estimado"] or 0.0))
+        cursor.execute("SELECT COALESCE(SUM(subtotal), 0.0) as total_ref FROM orden_refacciones WHERE orden_id = ?", (orden_id,))
+        sum_row = cursor.fetchone()
+        tot_ref = float(sum_row["total_ref"] if sum_row else 0.0)
+
+        total_final = round(c_ini + tot_ref, 2)
+        cursor.execute(
+            "UPDATE ordenes_servicio SET costo_total = ?, fecha_actualizacion = CURRENT_TIMESTAMP WHERE id = ?",
+            (total_final, orden_id),
+        )
+        conn.commit()
+        return total_final
+    finally:
+        if should_close:
+            conn.close()
+
+
+def agregar_refaccion_a_orden(
+    orden_id: Optional[int] = None,
+    placas: Optional[str] = None,
+    refaccion_id: Optional[int] = None,
+    codigo_o_nombre: Optional[str] = None,
+    cantidad: int = 1,
+) -> Dict[str, Any]:
+    """
+    Agrega refacciones a una orden de servicio:
+    - Descuenta del inventario en tiempo real.
+    - Registra el movimiento de salida.
+    - Recalcula el costo total de la orden sumándolo al costo inicial.
+    """
+    if cantidad <= 0:
+        return {"status": "error", "mensaje": "La cantidad de refacciones debe ser al menos 1."}
+
+    with get_connection() as conn:
+        cursor = conn.cursor()
+
+        # 1. Resolver orden
+        orden = None
+        if orden_id:
+            cursor.execute("SELECT o.*, v.placas, v.marca, v.modelo FROM ordenes_servicio o JOIN vehiculos v ON o.vehiculo_id = v.id WHERE o.id = ?", (orden_id,))
+            orden = cursor.fetchone()
+
+        if not orden and placas:
+            placa_norm = normalizar_placas(placas)
+            cursor.execute(
+                """
+                SELECT o.*, v.placas, v.marca, v.modelo
+                FROM ordenes_servicio o
+                JOIN vehiculos v ON o.vehiculo_id = v.id
+                WHERE v.placas = ? OR v.placas LIKE ?
+                ORDER BY o.id DESC LIMIT 1
+                """,
+                (placa_norm, f"%{str(placas).strip()}%"),
+            )
+            orden = cursor.fetchone()
+
+        if not orden:
+            return {"status": "error", "mensaje": f"No se encontró una orden de servicio activa para ID {orden_id} o placas '{placas}'."}
+
+        o_id = orden["id"]
+
+        # 2. Resolver refacción en inventario
+        refaccion = None
+        if refaccion_id:
+            cursor.execute("SELECT * FROM inventario WHERE id = ?", (refaccion_id,))
+            refaccion = cursor.fetchone()
+
+        if not refaccion and codigo_o_nombre:
+            criterio = str(codigo_o_nombre).strip()
+            cursor.execute(
+                "SELECT * FROM inventario WHERE codigo = ? OR nombre LIKE ? LIMIT 1",
+                (criterio.upper(), f"%{criterio}%"),
+            )
+            refaccion = cursor.fetchone()
+
+        if not refaccion:
+            return {"status": "error", "mensaje": f"No se encontró la refacción '{codigo_o_nombre or refaccion_id}' en el inventario."}
+
+        # 3. Validar stock disponible
+        stock_actual = int(refaccion["stock"])
+        if stock_actual < cantidad:
+            return {
+                "status": "error",
+                "mensaje": f"Stock insuficiente para '{refaccion['nombre']}'. Disponible en taller: {stock_actual} unidad(es), solicitadas: {cantidad}.",
+            }
+
+        # 4. Descontar del inventario
+        nuevo_stock = stock_actual - cantidad
+        cursor.execute("UPDATE inventario SET stock = ? WHERE id = ?", (nuevo_stock, refaccion["id"]))
+
+        # 5. Insertar en orden_refacciones
+        p_unitario = float(refaccion["precio_unitario"])
+        subtotal = round(p_unitario * cantidad, 2)
+        cursor.execute(
+            """
+            INSERT INTO orden_refacciones (orden_id, refaccion_id, cantidad, precio_unitario, subtotal)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (o_id, refaccion["id"], cantidad, p_unitario, subtotal),
+        )
+        orden_ref_id = cursor.lastrowid
+
+        # 6. Registrar movimiento de salida
+        cursor.execute(
+            """
+            INSERT INTO movimientos_inventario (producto_id, orden_id, tipo_movimiento, cantidad, motivo)
+            VALUES (?, ?, 'salida', ?, ?)
+            """,
+            (refaccion["id"], o_id, cantidad, f"Instalada en Orden #{o_id} ({orden['marca']} {orden['modelo']} - {orden['placas']})"),
+        )
+        conn.commit()
+
+        # 7. Recalcular costo total
+        nuevo_total = recalcular_costo_total_orden(o_id, conn)
+
+    return {
+        "status": "ok",
+        "mensaje": f"Refacción '{refaccion['nombre']}' (x{cantidad}) aplicada a la Orden #{o_id}. Subtotal: ${subtotal:.2f}. Nuevo costo total de la orden: ${nuevo_total:.2f} MXN (Stock restante: {nuevo_stock}).",
+        "orden_refaccion_id": orden_ref_id,
+        "orden_id": o_id,
+        "refaccion": refaccion["nombre"],
+        "codigo": refaccion["codigo"],
+        "cantidad": cantidad,
+        "precio_unitario": p_unitario,
+        "subtotal": subtotal,
+        "nuevo_costo_total": nuevo_total,
+        "stock_restante": nuevo_stock,
+    }
+
+
+def eliminar_refaccion_de_orden(orden_refaccion_id: int) -> Dict[str, Any]:
+    """Retira una refacción de la orden y devuelve automáticamente las piezas al stock."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT orf.*, inv.nombre as refaccion_nombre
+            FROM orden_refacciones orf
+            JOIN inventario inv ON orf.refaccion_id = inv.id
+            WHERE orf.id = ?
+            """,
+            (orden_refaccion_id,),
+        )
+        item = cursor.fetchone()
+        if not item:
+            return {"status": "error", "mensaje": f"Elemento #{orden_refaccion_id} de orden no encontrado."}
+
+        o_id = item["orden_id"]
+        ref_id = item["refaccion_id"]
+        cant = item["cantidad"]
+        nombre = item["refaccion_nombre"]
+
+        # Devolver stock
+        cursor.execute("UPDATE inventario SET stock = stock + ? WHERE id = ?", (cant, ref_id))
+
+        # Registrar movimiento de devolución
+        cursor.execute(
+            """
+            INSERT INTO movimientos_inventario (producto_id, orden_id, tipo_movimiento, cantidad, motivo)
+            VALUES (?, ?, 'entrada', ?, ?)
+            """,
+            (ref_id, o_id, cant, f"Devolución por retiro de Orden #{o_id}"),
+        )
+
+        # Eliminar de la orden
+        cursor.execute("DELETE FROM orden_refacciones WHERE id = ?", (orden_refaccion_id,))
+        conn.commit()
+
+        # Recalcular total
+        nuevo_total = recalcular_costo_total_orden(o_id, conn)
+
+    return {
+        "status": "ok",
+        "mensaje": f"Refacción '{nombre}' retirada de la Orden #{o_id}. Se devolvieron {cant} unidad(es) al almacén. Nuevo total de la orden: ${nuevo_total:.2f} MXN.",
+        "orden_id": o_id,
+        "nuevo_costo_total": nuevo_total,
+    }
+
+
+def listar_refacciones_de_orden(orden_id: int) -> List[Dict[str, Any]]:
+    """Devuelve la lista de refacciones instaladas en una orden."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT orf.id, orf.orden_id, orf.refaccion_id, orf.cantidad, orf.precio_unitario, orf.subtotal, orf.fecha,
+                   inv.codigo, inv.nombre, inv.categoria
+            FROM orden_refacciones orf
+            JOIN inventario inv ON orf.refaccion_id = inv.id
+            WHERE orf.orden_id = ?
+            ORDER BY orf.id ASC
+            """,
+            (orden_id,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def obtener_detalle_completo_orden(orden_id: int) -> Optional[Dict[str, Any]]:
+    """Retorna toda la información detallada de una orden para tickets o reportes."""
+    with get_connection() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT o.*, v.marca, v.modelo, v.anio, v.placas, v.color,
+                   c.nombre as cliente_nombre, c.telefono as cliente_telefono, c.correo as cliente_correo
+            FROM ordenes_servicio o
+            JOIN vehiculos v ON o.vehiculo_id = v.id
+            JOIN clientes c ON v.cliente_id = c.id
+            WHERE o.id = ?
+            """,
+            (orden_id,),
+        )
+        orden_row = cursor.fetchone()
+        if not orden_row:
+            return None
+
+        orden_dict = dict(orden_row)
+        cursor.execute(
+            """
+            SELECT orf.id, orf.cantidad, orf.precio_unitario, orf.subtotal,
+                   inv.codigo, inv.nombre, inv.categoria
+            FROM orden_refacciones orf
+            JOIN inventario inv ON orf.refaccion_id = inv.id
+            WHERE orf.orden_id = ?
+            ORDER BY orf.id ASC
+            """,
+            (orden_id,),
+        )
+        refacciones = [dict(r) for r in cursor.fetchall()]
+        orden_dict["refacciones"] = refacciones
+        orden_dict["total_refacciones"] = sum(r["subtotal"] for r in refacciones)
+        return orden_dict
 
 
 # =====================================================

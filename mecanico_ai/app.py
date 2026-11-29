@@ -8,6 +8,7 @@ if CURRENT_DIR not in sys.path:
 
 import streamlit as st
 import database as db
+import ticket_generator as tg
 from agent import MecanicoAgent
 from voice import VoiceTranscriber
 
@@ -578,6 +579,117 @@ with col_tablero:
     # =====================================================
     # 1. ÓRDENES DIVIDIDAS (ACTIVAS EN RAMPA vs TERMINADAS)
     # =====================================================
+    def render_card_orden(o, inventario_lista, prefix="ord"):
+        color_estado = "#f59e0b" if o["estado"] == "recibido" else ("#38bdf8" if o["estado"] == "en_proceso" else ("#10b981" if o["estado"] == "terminado" else "#94a3b8"))
+        placa_fmt = db.normalizar_placas(o["placas"]) or o["placas"]
+
+        c_ini = float(o.get("costo_inicial") if o.get("costo_inicial") is not None else (o.get("costo_estimado") or 0.0))
+        c_tot = float(o.get("costo_total") if o.get("costo_total") is not None else c_ini)
+        n_refs = int(o.get("num_refacciones") or 0)
+        tot_refs = float(o.get("total_refacciones") or 0.0)
+
+        with st.expander(
+            f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({placa_fmt}) — [{o['estado'].upper()}] · Total: ${c_tot:,.2f}",
+            expanded=(prefix == "act" and ordenes_activas and o["id"] == ordenes_activas[0]["id"]),
+        ):
+            st.markdown(f"**Propietario:** {o['cliente']} &nbsp;·&nbsp; **Teléfono:** `{o['telefono'] or 'Sin registrar'}`")
+            st.markdown(f"**Falla / Servicio:** {o['descripcion_falla']}")
+            if o.get("diagnostico_preliminar"):
+                st.markdown(
+                    f"""
+                    <div style="background:#0b1120; border-left:3px solid #38bdf8; border-radius:4px; padding:8px 12px; margin:8px 0; font-size:0.88rem;">
+                        <span style="color:#38bdf8; font-weight:600;">🔬 DIAGNÓSTICO TÉCNICO:</span><br>
+                        <span style="color:#cbd5e1;">{o['diagnostico_preliminar']}</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
+            # Resumen Financiero Automático
+            st.markdown(
+                f"""
+                <div style="background:#060a14; border:1px solid #1e293b; border-radius:6px; padding:10px 14px; margin:10px 0;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+                        <span style="color:#94a3b8; font-size:0.82rem;">🔧 Mano de Obra / Diagnóstico:</span>
+                        <span style="font-family:'JetBrains Mono'; color:#f8fafc; font-weight:600; font-size:0.88rem;">${c_ini:,.2f} MXN</span>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                        <span style="color:#94a3b8; font-size:0.82rem;">📦 Refacciones ({n_refs} piezas instaladas):</span>
+                        <span style="font-family:'JetBrains Mono'; color:#38bdf8; font-weight:600; font-size:0.88rem;">+${tot_refs:,.2f} MXN</span>
+                    </div>
+                    <div style="border-top:1px dashed #334155; padding-top:6px; display:flex; justify-content:space-between; align-items:center;">
+                        <span style="color:#38bdf8; font-weight:700; font-size:0.9rem;">TOTAL A PAGAR:</span>
+                        <span style="font-family:'JetBrains Mono'; color:#10b981; font-weight:800; font-size:1.05rem;">${c_tot:,.2f} MXN</span>
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # Refacciones instaladas en esta orden
+            refs_instaladas = db.listar_refacciones_de_orden(o["id"])
+            if refs_instaladas:
+                st.markdown("<span style='color:#94a3b8; font-size:0.82rem; font-weight:600;'>Piezas en esta orden:</span>", unsafe_allow_html=True)
+                for r in refs_instaladas:
+                    c_r1, c_r2 = st.columns([4, 1])
+                    with c_r1:
+                        st.markdown(f"• **{r['nombre']}** (`{r['codigo']}`) — x{r['cantidad']} &nbsp;·&nbsp; `${r['subtotal']:,.2f}`")
+                    with c_r2:
+                        if st.button("🗑️", key=f"btn_del_r_{prefix}_{r['id']}", help=f"Retirar {r['nombre']} y devolver al stock"):
+                            res_del_r = db.eliminar_refaccion_de_orden(r["id"])
+                            st.session_state.toast_msg = "✅ " + res_del_r["mensaje"]
+                            st.rerun()
+
+            # Botones de Acción (Descargar Ticket PDF y Agregar Refacción)
+            col_b1, col_b2 = st.columns(2)
+            with col_b1:
+                try:
+                    pdf_bytes = tg.generar_ticket_pdf_bytes(o["id"])
+                    st.download_button(
+                        label="📄 Descargar Ticket PDF",
+                        data=pdf_bytes,
+                        file_name=f"ticket_orden_{o['id']}.pdf",
+                        mime="application/pdf",
+                        key=f"dl_tkt_{prefix}_{o['id']}",
+                        use_container_width=True,
+                    )
+                except Exception as e:
+                    st.caption(f"Error ticket: {e}")
+
+            with col_b2:
+                with st.popover("➕ Agregar Refacción", use_container_width=True):
+                    inv_disponibles = [p for p in inventario_lista if p["stock"] > 0]
+                    if inv_disponibles:
+                        opts = {f"{p['nombre']} (${p['precio_unitario']:.2f} | Stock: {p['stock']})": p["id"] for p in inv_disponibles}
+                        sel_p = st.selectbox("Selecciona pieza a instalar:", list(opts.keys()), key=f"sel_p_{prefix}_{o['id']}")
+                        p_obj = next(p for p in inv_disponibles if p["id"] == opts[sel_p])
+                        cant_p = st.number_input(
+                            "Cantidad a descontar del stock:",
+                            min_value=1,
+                            max_value=int(p_obj["stock"]),
+                            value=1,
+                            key=f"cant_p_{prefix}_{o['id']}",
+                        )
+                        if st.button("Instalar en Orden", key=f"btn_apply_p_{prefix}_{o['id']}"):
+                            res_add = db.agregar_refaccion_a_orden(orden_id=o["id"], refaccion_id=opts[sel_p], cantidad=int(cant_p))
+                            if res_add.get("status") == "ok":
+                                st.session_state.toast_msg = "✅ " + res_add["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error(res_add["mensaje"])
+                    else:
+                        st.warning("No hay refacciones con stock disponible en el almacén.")
+
+            st.markdown(
+                f"""
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+                    <span style="color:{color_estado}; font-weight:700; font-size:0.85rem; font-family:'JetBrains Mono';">● {o['estado'].upper()}</span>
+                    <span style="font-size:0.75rem; color:#64748b;">Ingreso: {o['fecha_ingreso']}</span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
     with tab_ordenes:
         subtab_activas, subtab_terminadas = st.tabs(
             [
@@ -590,34 +702,7 @@ with col_tablero:
         with subtab_activas:
             if ordenes_activas:
                 for o in ordenes_activas:
-                    color_estado = "#f59e0b" if o["estado"] == "recibido" else "#38bdf8"
-                    placa_fmt = db.normalizar_placas(o["placas"]) or o["placas"]
-
-                    with st.expander(
-                        f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({placa_fmt}) — [{o['estado'].upper()}]",
-                        expanded=(o["id"] == ordenes_activas[0]["id"]),
-                    ):
-                        st.markdown(f"**Propietario:** {o['cliente']} &nbsp;·&nbsp; **Teléfono:** `{o['telefono'] or 'Sin registrar'}`")
-                        st.markdown(f"**Falla Reportada:** {o['descripcion_falla']}")
-                        if o.get("diagnostico_preliminar"):
-                            st.markdown(
-                                f"""
-                                <div style="background:#0b1120; border-left:3px solid #38bdf8; border-radius:4px; padding:8px 12px; margin:8px 0; font-size:0.88rem;">
-                                    <span style="color:#38bdf8; font-weight:600;">🔬 DIAGNÓSTICO TÉCNICO:</span><br>
-                                    <span style="color:#cbd5e1;">{o['diagnostico_preliminar']}</span>
-                                </div>
-                                """,
-                                unsafe_allow_html=True,
-                            )
-                        st.markdown(
-                            f"""
-                            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
-                                <span style="color:{color_estado}; font-weight:700; font-size:0.85rem; font-family:'JetBrains Mono';">● {o['estado'].upper()}</span>
-                                <span style="font-size:0.75rem; color:#64748b;">Ingreso: {o['fecha_ingreso']}</span>
-                            </div>
-                            """,
-                            unsafe_allow_html=True,
-                        )
+                    render_card_orden(o, inventario_lista, prefix="act")
             else:
                 st.info("No hay órdenes de servicio activas en este momento.")
 
@@ -625,24 +710,7 @@ with col_tablero:
         with subtab_terminadas:
             if ordenes_terminadas:
                 for o in ordenes_terminadas:
-                    color_estado = "#10b981" if o["estado"] == "terminado" else "#94a3b8"
-                    placa_fmt = db.normalizar_placas(o["placas"]) or o["placas"]
-
-                    with st.expander(
-                        f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({placa_fmt}) — [{o['estado'].upper()}]",
-                        expanded=False,
-                    ):
-                        st.markdown(f"**Propietario:** {o['cliente']} &nbsp;·&nbsp; **Teléfono:** `{o['telefono'] or 'Sin registrar'}`")
-                        st.markdown(f"**Falla Atendida:** {o['descripcion_falla']}")
-                        st.markdown(
-                            f"""
-                            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
-                                <span style="color:{color_estado}; font-weight:700; font-size:0.85rem; font-family:'JetBrains Mono';">● {o['estado'].upper()}</span>
-                                <span style="font-size:0.75rem; color:#64748b;">Ingreso: {o['fecha_ingreso']}</span>
-                            </div>
-                            """,
-                            unsafe_allow_html=True,
-                        )
+                    render_card_orden(o, inventario_lista, prefix="term")
             else:
                 st.info("No hay órdenes finalizadas en el historial.")
 
@@ -877,14 +945,14 @@ with col_tablero:
                 with o_c1:
                     o_km = st.number_input("Kilometraje:", min_value=0, value=50000, key="crud_o_km")
                 with o_c2:
-                    o_costo = st.number_input("Presupuesto / Costo inicial ($):", min_value=0.0, value=0.0, key="crud_o_costo")
+                    o_costo = st.number_input("Costo Inicial / Mano de obra base ($):", min_value=0.0, value=0.0, key="crud_o_costo")
 
                 if st.button("Crear Orden de Servicio", key="btn_crud_add_ord"):
                     res = db.crear_orden_servicio(
                         vehiculo_id=o_veh_id,
                         descripcion_falla=o_falla,
                         kilometraje=int(o_km) if o_km else None,
-                        costo_estimado=float(o_costo),
+                        costo_inicial=float(o_costo),
                     )
                     if res.get("status") == "ok":
                         st.session_state.toast_msg = "✅ " + res["mensaje"]
@@ -895,29 +963,42 @@ with col_tablero:
                 st.warning("Debes registrar al menos un auto para levantar órdenes de servicio.")
 
             st.write("---")
-            st.write("##### Modificar Estado o Eliminar Orden")
+            st.write("##### Gestionar Orden, Refacciones y Ticket")
             todas_ordenes = db.consultar_ordenes()
             if todas_ordenes:
-                o_dict = {f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({o['placas']}) - [{o['estado'].upper()}]": o['id'] for o in todas_ordenes}
+                o_dict = {f"Orden #{o['id']} · {o['marca']} {o['modelo']} ({o['placas']}) - [{o['estado'].upper()}] · Total: ${o.get('costo_total', 0.0):,.2f}": o['id'] for o in todas_ordenes}
                 o_sel = st.selectbox("Selecciona orden a gestionar:", list(o_dict.keys()), key="crud_o_sel")
                 o_sel_id = o_dict[o_sel]
                 o_act = next((o for o in todas_ordenes if o['id'] == o_sel_id), None)
 
                 if o_act:
+                    c_ini_act = float(o_act.get('costo_inicial') if o_act.get('costo_inicial') is not None else (o_act.get('costo_estimado') or 0.0))
+                    c_tot_act = float(o_act.get('costo_total') if o_act.get('costo_total') is not None else c_ini_act)
+
+                    st.markdown(
+                        f"""
+                        <div style="background:#060a14; border:1px solid #1e293b; border-radius:6px; padding:10px 14px; margin:8px 0;">
+                            <span style="color:#94a3b8; font-size:0.85rem;">Costo Mano de Obra: <b>${c_ini_act:,.2f}</b> &nbsp;·&nbsp; Refacciones: <b>${float(o_act.get('total_refacciones') or 0.0):,.2f}</b></span><br>
+                            <span style="color:#38bdf8; font-weight:700; font-size:1.05rem;">TOTAL GENERAL: ${c_tot_act:,.2f} MXN</span>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
                     estados_opts = ["recibido", "en_proceso", "terminado", "entregado"]
                     idx_est = estados_opts.index(o_act['estado']) if o_act['estado'] in estados_opts else 0
                     o_e_est = st.selectbox("Cambiar Estado:", estados_opts, index=idx_est, key="o_e_est")
                     o_e_falla = st.text_area("Falla / Notas:", value=o_act['descripcion_falla'], key="o_e_falla")
-                    o_e_costo = st.number_input("Costo Estimado ($):", value=float(o_act['costo_estimado'] or 0.0), key="o_e_costo")
+                    o_e_costo = st.number_input("Editar Costo Inicial / Mano de Obra ($):", value=c_ini_act, key="o_e_costo")
 
                     btn_o1, btn_o2 = st.columns(2)
                     with btn_o1:
-                        if st.button("Actualizar Orden", key="btn_o_upd"):
+                        if st.button("Actualizar Datos de Orden", key="btn_o_upd"):
                             res = db.modificar_orden_servicio(
                                 orden_id=o_sel_id,
                                 estado=o_e_est,
                                 descripcion_falla=o_e_falla,
-                                costo_estimado=o_e_costo,
+                                costo_inicial=o_e_costo,
                             )
                             if res.get("status") == "ok":
                                 st.session_state.toast_msg = "✅ " + res["mensaje"]
@@ -933,6 +1014,60 @@ with col_tablero:
                                 st.rerun()
                             else:
                                 st.error("PIN incorrecto.")
+
+                    # Gestión de refacciones de esta orden seleccionada
+                    st.write("---")
+                    st.write(f"###### 🛠️ Refacciones instaladas en Orden #{o_sel_id}")
+                    crud_refs = db.listar_refacciones_de_orden(o_sel_id)
+                    if crud_refs:
+                        for cr in crud_refs:
+                            rc1, rc2 = st.columns([4, 1])
+                            with rc1:
+                                st.markdown(f"• **{cr['nombre']}** (`{cr['codigo']}`) — x{cr['cantidad']} &nbsp;·&nbsp; `${cr['subtotal']:,.2f}`")
+                            with rc2:
+                                if st.button("Quitar", key=f"crud_rm_ref_{cr['id']}", help="Reintegra piezas al almacén y resta del costo"):
+                                    res_rm = db.eliminar_refaccion_de_orden(cr["id"])
+                                    st.session_state.toast_msg = "✅ " + res_rm["mensaje"]
+                                    st.rerun()
+                    else:
+                        st.info("Esta orden aún no tiene refacciones cargadas.")
+
+                    # Añadir refacción desde almacén
+                    inv_disp_crud = [p for p in inventario_lista if p["stock"] > 0]
+                    if inv_disp_crud:
+                        crud_opts_ref = {f"{p['nombre']} (${p['precio_unitario']:.2f} | Stock: {p['stock']})": p["id"] for p in inv_disp_crud}
+                        crud_sel_r = st.selectbox("Refacción a añadir:", list(crud_opts_ref.keys()), key="crud_sel_r_add")
+                        crud_p_obj = next(p for p in inv_disp_crud if p["id"] == crud_opts_ref[crud_sel_r])
+                        crud_cant_r = st.number_input(
+                            "Cantidad a descontar de inventario:",
+                            min_value=1,
+                            max_value=int(crud_p_obj["stock"]),
+                            value=1,
+                            key="crud_cant_r_add",
+                        )
+                        if st.button("➕ Instalar Refacción en esta Orden", key="btn_crud_apply_ref"):
+                            res_app = db.agregar_refaccion_a_orden(orden_id=o_sel_id, refaccion_id=crud_opts_ref[crud_sel_r], cantidad=int(crud_cant_r))
+                            if res_app.get("status") == "ok":
+                                st.session_state.toast_msg = "✅ " + res_app["mensaje"]
+                                st.rerun()
+                            else:
+                                st.error(res_app["mensaje"])
+
+                    # Botón para descargar el comprobante en PDF
+                    st.write("---")
+                    st.write("###### 📄 Comprobante / Ticket de Servicio")
+                    try:
+                        crud_pdf_bytes = tg.generar_ticket_pdf_bytes(o_sel_id)
+                        st.download_button(
+                            label=f"📄 Descargar Ticket PDF (Orden #{o_sel_id})",
+                            data=crud_pdf_bytes,
+                            file_name=f"ticket_orden_{o_sel_id}.pdf",
+                            mime="application/pdf",
+                            key=f"crud_dl_tkt_btn_{o_sel_id}",
+                            use_container_width=True,
+                        )
+                    except Exception as e:
+                        st.caption(f"No se pudo compilar el ticket: {e}")
 
         # CRUD MANUAL: REFACCIONES EN ALMACÉN
         with crud_tab_inv:

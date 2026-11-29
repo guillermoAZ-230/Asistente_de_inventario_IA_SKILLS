@@ -30,9 +30,23 @@ CREATE TABLE IF NOT EXISTS ordenes_servicio (
     kilometraje INTEGER,
     estado TEXT DEFAULT 'recibido', -- recibido, en_proceso, terminado, entregado
     costo_estimado REAL DEFAULT 0.0,
+    costo_inicial REAL DEFAULT 0.0,
+    costo_total REAL DEFAULT 0.0,
     fecha_ingreso DATETIME DEFAULT CURRENT_TIMESTAMP,
     fecha_actualizacion DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (vehiculo_id) REFERENCES vehiculos(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS orden_refacciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    orden_id INTEGER NOT NULL,
+    refaccion_id INTEGER NOT NULL,
+    cantidad INTEGER NOT NULL DEFAULT 1,
+    precio_unitario REAL NOT NULL DEFAULT 0.0,
+    subtotal REAL NOT NULL DEFAULT 0.0,
+    fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (orden_id) REFERENCES ordenes_servicio(id) ON DELETE CASCADE,
+    FOREIGN KEY (refaccion_id) REFERENCES inventario(id)
 );
 
 CREATE TABLE IF NOT EXISTS inventario (
