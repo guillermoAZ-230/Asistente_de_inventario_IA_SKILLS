@@ -68,6 +68,23 @@ class MecanicoAgent:
         """Reinicia la conversación manteniendo únicamente el system prompt."""
         self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
+    def _podar_historial(self, max_mensajes: int = 8) -> List[Dict[str, Any]]:
+        """
+        Conserva el system prompt y únicamente los últimos mensajes para evitar exceder
+        el límite de tokens por minuto (ITPM: 7000) de Groq.
+        """
+        if len(self.messages) <= max_mensajes + 1:
+            return self.messages
+
+        sistema = self.messages[0]
+        recientes = self.messages[-max_mensajes:]
+
+        # Evitar que un mensaje de rol 'tool' quede huérfano sin su llamada previa
+        while recientes and recientes[0].get("role") == "tool":
+            recientes.pop(0)
+
+        return [sistema] + recientes
+
     def procesar_mensaje(self, texto_usuario: str) -> str:
         """
         Procesa el mensaje del recepcionista (proveniente de voz o texto),
@@ -75,17 +92,37 @@ class MecanicoAgent:
         """
         self.messages.append({"role": "user", "content": texto_usuario})
 
+        # Mantener el historial acotado para no desbordar los 7000 tokens/minuto de Groq
+        self.messages = self._podar_historial(max_mensajes=8)
+
         # Bucle de Tool Calling (permite múltiples llamadas si es necesario)
         max_iteraciones = 5
         for _ in range(max_iteraciones):
-            completion = self.client.chat.completions.create(
-                model=self.model_name,
-                messages=self.messages,
-                tools=AGENT_TOOLS,
-                tool_choice="auto",
-                temperature=0.2,
-                max_tokens=600,
-            )
+            try:
+                completion = self.client.chat.completions.create(
+                    model=self.model_name,
+                    messages=self.messages,
+                    tools=AGENT_TOOLS,
+                    tool_choice="auto",
+                    temperature=0.2,
+                    max_tokens=600,
+                )
+            except Exception as e:
+                err_str = str(e)
+                # Auto-recuperación si se alcanza el límite de tokens por minuto (Error 413 / Rate Limit)
+                if any(x in err_str for x in ["413", "rate_limit_exceeded", "Request too large", "ITPM"]):
+                    # Reducción de emergencia: solo system prompt y la instrucción actual
+                    self.messages = [self.messages[0], {"role": "user", "content": texto_usuario}]
+                    completion = self.client.chat.completions.create(
+                        model=self.model_name,
+                        messages=self.messages,
+                        tools=AGENT_TOOLS,
+                        tool_choice="auto",
+                        temperature=0.2,
+                        max_tokens=500,
+                    )
+                else:
+                    raise e
 
             response_message = completion.choices[0].message
             tool_calls = response_message.tool_calls

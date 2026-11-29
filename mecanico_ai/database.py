@@ -422,7 +422,7 @@ def consultar_ordenes(estado: Optional[str] = None, criterio: Optional[str] = No
             p = f"%{criterio}%"
             params.extend([p, p, p, criterio if criterio.isdigit() else -1])
 
-        query += " ORDER BY o.id DESC"
+        query += " ORDER BY o.id DESC LIMIT 10"
         cursor.execute(query, params)
         return [dict(row) for row in cursor.fetchall()]
 
@@ -438,6 +438,7 @@ def consultar_inventario(producto_o_pieza: str) -> List[Dict[str, Any]]:
             """
             SELECT * FROM inventario
             WHERE nombre LIKE ? OR codigo LIKE ? OR categoria LIKE ?
+            LIMIT 10
             """,
             (param, param, param),
         )
