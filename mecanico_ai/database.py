@@ -728,6 +728,13 @@ def agregar_refaccion_a_orden(
 
         o_id = orden["id"]
 
+        # Validar que la orden no esté finalizada
+        if orden["estado"] in ["terminado", "entregado"]:
+            return {
+                "status": "error",
+                "mensaje": f"La Orden #{o_id} está en estado '{orden['estado'].upper()}' (cerrada). En órdenes terminadas solo se permite consultar o descargar el ticket, no agregar más refacciones.",
+            }
+
         # 2. Resolver refacción en inventario
         refaccion = None
         if refaccion_id:
@@ -818,6 +825,15 @@ def eliminar_refaccion_de_orden(orden_refaccion_id: int) -> Dict[str, Any]:
         ref_id = item["refaccion_id"]
         cant = item["cantidad"]
         nombre = item["refaccion_nombre"]
+
+        # Validar estado de la orden
+        cursor.execute("SELECT estado FROM ordenes_servicio WHERE id = ?", (o_id,))
+        ord_parent = cursor.fetchone()
+        if ord_parent and ord_parent["estado"] in ["terminado", "entregado"]:
+            return {
+                "status": "error",
+                "mensaje": f"La Orden #{o_id} se encuentra en estado '{ord_parent['estado'].upper()}'. No se pueden modificar refacciones en órdenes terminadas.",
+            }
 
         # Devolver stock
         cursor.execute("UPDATE inventario SET stock = stock + ? WHERE id = ?", (cant, ref_id))

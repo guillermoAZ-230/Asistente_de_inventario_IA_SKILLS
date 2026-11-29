@@ -628,25 +628,30 @@ with col_tablero:
 
             # Refacciones instaladas en esta orden
             refs_instaladas = db.listar_refacciones_de_orden(o["id"])
+            es_orden_cerrada = o["estado"] in ["terminado", "entregado"]
+
             if refs_instaladas:
                 st.markdown("<span style='color:#94a3b8; font-size:0.82rem; font-weight:600;'>Piezas en esta orden:</span>", unsafe_allow_html=True)
                 for r in refs_instaladas:
-                    c_r1, c_r2 = st.columns([4, 1])
-                    with c_r1:
+                    if not es_orden_cerrada:
+                        c_r1, c_r2 = st.columns([4, 1])
+                        with c_r1:
+                            st.markdown(f"• **{r['nombre']}** (`{r['codigo']}`) — x{r['cantidad']} &nbsp;·&nbsp; `${r['subtotal']:,.2f}`")
+                        with c_r2:
+                            if st.button("🗑️", key=f"btn_del_r_{prefix}_{r['id']}", help=f"Retirar {r['nombre']} y devolver al stock"):
+                                res_del_r = db.eliminar_refaccion_de_orden(r["id"])
+                                st.session_state.toast_msg = "✅ " + res_del_r["mensaje"]
+                                st.rerun()
+                    else:
                         st.markdown(f"• **{r['nombre']}** (`{r['codigo']}`) — x{r['cantidad']} &nbsp;·&nbsp; `${r['subtotal']:,.2f}`")
-                    with c_r2:
-                        if st.button("🗑️", key=f"btn_del_r_{prefix}_{r['id']}", help=f"Retirar {r['nombre']} y devolver al stock"):
-                            res_del_r = db.eliminar_refaccion_de_orden(r["id"])
-                            st.session_state.toast_msg = "✅ " + res_del_r["mensaje"]
-                            st.rerun()
 
-            # Botones de Acción (Descargar Ticket PDF y Agregar Refacción)
-            col_b1, col_b2 = st.columns(2)
-            with col_b1:
+            # Botones de Acción
+            if es_orden_cerrada:
+                # En órdenes terminadas: SOLO se puede descargar el ticket
                 try:
                     pdf_bytes = tg.generar_ticket_pdf_bytes(o["id"])
                     st.download_button(
-                        label="📄 Descargar Ticket PDF",
+                        label="📄 Descargar Ticket PDF (Orden Finalizada)",
                         data=pdf_bytes,
                         file_name=f"ticket_orden_{o['id']}.pdf",
                         mime="application/pdf",
@@ -655,30 +660,46 @@ with col_tablero:
                     )
                 except Exception as e:
                     st.caption(f"Error ticket: {e}")
-
-            with col_b2:
-                with st.popover("➕ Agregar Refacción", use_container_width=True):
-                    inv_disponibles = [p for p in inventario_lista if p["stock"] > 0]
-                    if inv_disponibles:
-                        opts = {f"{p['nombre']} (${p['precio_unitario']:.2f} | Stock: {p['stock']})": p["id"] for p in inv_disponibles}
-                        sel_p = st.selectbox("Selecciona pieza a instalar:", list(opts.keys()), key=f"sel_p_{prefix}_{o['id']}")
-                        p_obj = next(p for p in inv_disponibles if p["id"] == opts[sel_p])
-                        cant_p = st.number_input(
-                            "Cantidad a descontar del stock:",
-                            min_value=1,
-                            max_value=int(p_obj["stock"]),
-                            value=1,
-                            key=f"cant_p_{prefix}_{o['id']}",
+            else:
+                # En órdenes activas: Descargar Ticket y Agregar Refacción
+                col_b1, col_b2 = st.columns(2)
+                with col_b1:
+                    try:
+                        pdf_bytes = tg.generar_ticket_pdf_bytes(o["id"])
+                        st.download_button(
+                            label="📄 Descargar Ticket PDF",
+                            data=pdf_bytes,
+                            file_name=f"ticket_orden_{o['id']}.pdf",
+                            mime="application/pdf",
+                            key=f"dl_tkt_{prefix}_{o['id']}",
+                            use_container_width=True,
                         )
-                        if st.button("Instalar en Orden", key=f"btn_apply_p_{prefix}_{o['id']}"):
-                            res_add = db.agregar_refaccion_a_orden(orden_id=o["id"], refaccion_id=opts[sel_p], cantidad=int(cant_p))
-                            if res_add.get("status") == "ok":
-                                st.session_state.toast_msg = "✅ " + res_add["mensaje"]
-                                st.rerun()
-                            else:
-                                st.error(res_add["mensaje"])
-                    else:
-                        st.warning("No hay refacciones con stock disponible en el almacén.")
+                    except Exception as e:
+                        st.caption(f"Error ticket: {e}")
+
+                with col_b2:
+                    with st.popover("➕ Agregar Refacción", use_container_width=True):
+                        inv_disponibles = [p for p in inventario_lista if p["stock"] > 0]
+                        if inv_disponibles:
+                            opts = {f"{p['nombre']} (${p['precio_unitario']:.2f} | Stock: {p['stock']})": p["id"] for p in inv_disponibles}
+                            sel_p = st.selectbox("Selecciona pieza a instalar:", list(opts.keys()), key=f"sel_p_{prefix}_{o['id']}")
+                            p_obj = next(p for p in inv_disponibles if p["id"] == opts[sel_p])
+                            cant_p = st.number_input(
+                                "Cantidad a descontar del stock:",
+                                min_value=1,
+                                max_value=int(p_obj["stock"]),
+                                value=1,
+                                key=f"cant_p_{prefix}_{o['id']}",
+                            )
+                            if st.button("Instalar en Orden", key=f"btn_apply_p_{prefix}_{o['id']}"):
+                                res_add = db.agregar_refaccion_a_orden(orden_id=o["id"], refaccion_id=opts[sel_p], cantidad=int(cant_p))
+                                if res_add.get("status") == "ok":
+                                    st.session_state.toast_msg = "✅ " + res_add["mensaje"]
+                                    st.rerun()
+                                else:
+                                    st.error(res_add["mensaje"])
+                        else:
+                            st.warning("No hay refacciones con stock disponible en el almacén.")
 
             st.markdown(
                 f"""
@@ -1019,39 +1040,48 @@ with col_tablero:
                     st.write("---")
                     st.write(f"###### 🛠️ Refacciones instaladas en Orden #{o_sel_id}")
                     crud_refs = db.listar_refacciones_de_orden(o_sel_id)
+                    es_ord_cerrada = o_act["estado"] in ["terminado", "entregado"]
+
+                    if es_ord_cerrada:
+                        st.info("🔒 Esta orden se encuentra TERMINADA / ENTREGADA (Cerrada). El catálogo de refacciones está bloqueado y solo se permite descargar el comprobante/ticket. Para agregar piezas, primero reactívala a estado 'en proceso'.")
+
                     if crud_refs:
                         for cr in crud_refs:
-                            rc1, rc2 = st.columns([4, 1])
-                            with rc1:
-                                st.markdown(f"• **{cr['nombre']}** (`{cr['codigo']}`) — x{cr['cantidad']} &nbsp;·&nbsp; `${cr['subtotal']:,.2f}`")
-                            with rc2:
-                                if st.button("Quitar", key=f"crud_rm_ref_{cr['id']}", help="Reintegra piezas al almacén y resta del costo"):
-                                    res_rm = db.eliminar_refaccion_de_orden(cr["id"])
-                                    st.session_state.toast_msg = "✅ " + res_rm["mensaje"]
-                                    st.rerun()
-                    else:
-                        st.info("Esta orden aún no tiene refacciones cargadas.")
-
-                    # Añadir refacción desde almacén
-                    inv_disp_crud = [p for p in inventario_lista if p["stock"] > 0]
-                    if inv_disp_crud:
-                        crud_opts_ref = {f"{p['nombre']} (${p['precio_unitario']:.2f} | Stock: {p['stock']})": p["id"] for p in inv_disp_crud}
-                        crud_sel_r = st.selectbox("Refacción a añadir:", list(crud_opts_ref.keys()), key="crud_sel_r_add")
-                        crud_p_obj = next(p for p in inv_disp_crud if p["id"] == crud_opts_ref[crud_sel_r])
-                        crud_cant_r = st.number_input(
-                            "Cantidad a descontar de inventario:",
-                            min_value=1,
-                            max_value=int(crud_p_obj["stock"]),
-                            value=1,
-                            key="crud_cant_r_add",
-                        )
-                        if st.button("➕ Instalar Refacción en esta Orden", key="btn_crud_apply_ref"):
-                            res_app = db.agregar_refaccion_a_orden(orden_id=o_sel_id, refaccion_id=crud_opts_ref[crud_sel_r], cantidad=int(crud_cant_r))
-                            if res_app.get("status") == "ok":
-                                st.session_state.toast_msg = "✅ " + res_app["mensaje"]
-                                st.rerun()
+                            if not es_ord_cerrada:
+                                rc1, rc2 = st.columns([4, 1])
+                                with rc1:
+                                    st.markdown(f"• **{cr['nombre']}** (`{cr['codigo']}`) — x{cr['cantidad']} &nbsp;·&nbsp; `${cr['subtotal']:,.2f}`")
+                                with rc2:
+                                    if st.button("Quitar", key=f"crud_rm_ref_{cr['id']}", help="Reintegra piezas al almacén y resta del costo"):
+                                        res_rm = db.eliminar_refaccion_de_orden(cr["id"])
+                                        st.session_state.toast_msg = "✅ " + res_rm["mensaje"]
+                                        st.rerun()
                             else:
-                                st.error(res_app["mensaje"])
+                                st.markdown(f"• **{cr['nombre']}** (`{cr['codigo']}`) — x{cr['cantidad']} &nbsp;·&nbsp; `${cr['subtotal']:,.2f}`")
+                    else:
+                        st.info("Esta orden no tiene refacciones cargadas.")
+
+                    # Solo permitir añadir refacciones si la orden NO está cerrada
+                    if not es_ord_cerrada:
+                        inv_disp_crud = [p for p in inventario_lista if p["stock"] > 0]
+                        if inv_disp_crud:
+                            crud_opts_ref = {f"{p['nombre']} (${p['precio_unitario']:.2f} | Stock: {p['stock']})": p["id"] for p in inv_disp_crud}
+                            crud_sel_r = st.selectbox("Refacción a añadir:", list(crud_opts_ref.keys()), key="crud_sel_r_add")
+                            crud_p_obj = next(p for p in inv_disp_crud if p["id"] == crud_opts_ref[crud_sel_r])
+                            crud_cant_r = st.number_input(
+                                "Cantidad a descontar de inventario:",
+                                min_value=1,
+                                max_value=int(crud_p_obj["stock"]),
+                                value=1,
+                                key="crud_cant_r_add",
+                            )
+                            if st.button("➕ Instalar Refacción en esta Orden", key="btn_crud_apply_ref"):
+                                res_app = db.agregar_refaccion_a_orden(orden_id=o_sel_id, refaccion_id=crud_opts_ref[crud_sel_r], cantidad=int(crud_cant_r))
+                                if res_app.get("status") == "ok":
+                                    st.session_state.toast_msg = "✅ " + res_app["mensaje"]
+                                    st.rerun()
+                                else:
+                                    st.error(res_app["mensaje"])
 
                     # Botón para descargar el comprobante en PDF
                     st.write("---")
