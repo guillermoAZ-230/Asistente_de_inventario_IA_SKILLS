@@ -4,7 +4,6 @@ Sistema inteligente de gestión para talleres mecánicos automotrices diseñado 
 
 > **Estructura del repositorio:**
 > - [`mecanico_ai/`](mecanico_ai/) — Aplicación principal del taller automotriz (Streamlit, Groq Whisper + LLM, SQLite y ReportLab).
-> - [`proyecto_generador_software/`](proyecto_generador_software/) — Módulo legado previo del repositorio.
 > - [`iniciar_mecanico_ai.bat`](iniciar_mecanico_ai.bat) — Lanzador rápido en Windows.
 
 ---

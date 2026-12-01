@@ -14,3 +14,6 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+
+# Módulo legado local (no subir a GitHub)
+proyecto_generador_software/
