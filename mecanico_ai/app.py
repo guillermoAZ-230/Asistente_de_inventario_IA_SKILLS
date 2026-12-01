@@ -118,8 +118,14 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     border: 1px solid rgba(56, 189, 248, 0.35);
     border-top: 3px solid #38bdf8;
     border-radius: 10px;
-    padding: 20px 16px;
+    padding: 28px 16px;
     text-align: center;
+    min-height: 515px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 6px;
     box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5), inset 0 0 15px rgba(56, 189, 248, 0.04);
 }
 
@@ -136,13 +142,13 @@ header, footer { visibility: hidden !important; height: 0 !important; }
     font-size: 0.76rem;
     color: #94a3b8;
     font-family: 'JetBrains Mono', monospace;
-    margin-bottom: 16px;
+    margin-bottom: 20px;
 }
 
 .avatar-ring {
-    width: 145px;
-    height: 145px;
-    margin: 0 auto 16px auto;
+    width: 165px;
+    height: 165px;
+    margin: 0 auto 20px auto;
     border-radius: 50%;
     border: 3px solid #38bdf8;
     box-shadow: 0 0 20px rgba(56, 189, 248, 0.4), inset 0 0 10px rgba(56, 189, 248, 0.2);
@@ -406,7 +412,7 @@ if st.session_state.avatar_visible:
         )
 
         st.write("")
-        if st.button("👁️ Ocultar Tarjeta", use_container_width=True):
+        if st.button("Ocultar Tarjeta", use_container_width=True):
             st.session_state.avatar_visible = False
             st.rerun()
 
@@ -428,7 +434,7 @@ with col_chat:
         )
     with col_h_toggle:
         if not st.session_state.avatar_visible:
-            if st.button("👁️ Ver Avatar", use_container_width=True):
+            if st.button("Ver Avatar", use_container_width=True):
                 st.session_state.avatar_visible = True
                 st.rerun()
         else:
