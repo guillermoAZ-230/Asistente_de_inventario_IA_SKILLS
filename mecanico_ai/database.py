@@ -697,6 +697,11 @@ def agregar_refaccion_a_orden(
     - Registra el movimiento de salida.
     - Recalcula el costo total de la orden sumándolo al costo inicial.
     """
+    try:
+        cantidad = int(cantidad)
+    except (TypeError, ValueError):
+        return {"status": "error", "mensaje": "La cantidad de refacciones debe ser un número entero válido."}
+
     if cantidad <= 0:
         return {"status": "error", "mensaje": "La cantidad de refacciones debe ser al menos 1."}
 

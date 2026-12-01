@@ -809,7 +809,7 @@ with col_tablero:
                 }
                 for item in inventario_lista
             ]
-            st.dataframe(datos_tabla, use_container_width=True, height=420)
+            st.dataframe(datos_tabla, use_container_width=True, height=420, hide_index=True)
         else:
             st.info("Inventario vacío.")
 
@@ -862,9 +862,9 @@ with col_tablero:
                 c_actual = next((c for c in clientes_lista if c['id'] == c_sel_id), None)
 
                 if c_actual:
-                    c_edit_nom = st.text_input("Editar Nombre", value=c_actual['nombre'], key="c_edit_nom")
-                    c_edit_tel = st.text_input("Editar Teléfono", value=c_actual['telefono'] or "", key="c_edit_tel")
-                    c_edit_cor = st.text_input("Editar Correo", value=c_actual['correo'] or "", key="c_edit_cor")
+                    c_edit_nom = st.text_input("Editar Nombre", value=c_actual['nombre'], key=f"c_edit_nom_{c_sel_id}_{c_actual['nombre']}")
+                    c_edit_tel = st.text_input("Editar Teléfono", value=c_actual['telefono'] or "", key=f"c_edit_tel_{c_sel_id}_{c_actual['telefono'] or ''}")
+                    c_edit_cor = st.text_input("Editar Correo", value=c_actual['correo'] or "", key=f"c_edit_cor_{c_sel_id}_{c_actual['correo'] or ''}")
 
                     btn_c1, btn_c2 = st.columns(2)
                     with btn_c1:
@@ -929,10 +929,10 @@ with col_tablero:
                 v_act = next((v for v in vehiculos_lista if v['id'] == v_sel_id), None)
 
                 if v_act:
-                    v_e_marca = st.text_input("Marca", value=v_act['marca'], key="v_e_marca")
-                    v_e_modelo = st.text_input("Modelo", value=v_act['modelo'], key="v_e_modelo")
-                    v_e_placas = st.text_input("Placas", value=v_act['placas'] or "", key="v_e_placas")
-                    v_e_color = st.text_input("Color", value=v_act['color'] or "", key="v_e_color")
+                    v_e_marca = st.text_input("Marca", value=v_act['marca'], key=f"v_e_marca_{v_sel_id}_{v_act['marca']}")
+                    v_e_modelo = st.text_input("Modelo", value=v_act['modelo'], key=f"v_e_modelo_{v_sel_id}_{v_act['modelo']}")
+                    v_e_placas = st.text_input("Placas", value=v_act['placas'] or "", key=f"v_e_placas_{v_sel_id}_{v_act['placas'] or ''}")
+                    v_e_color = st.text_input("Color", value=v_act['color'] or "", key=f"v_e_color_{v_sel_id}_{v_act['color'] or ''}")
 
                     btn_v1, btn_v2 = st.columns(2)
                     with btn_v1:
@@ -1014,9 +1014,9 @@ with col_tablero:
 
                     estados_opts = ["recibido", "en_proceso", "terminado", "entregado"]
                     idx_est = estados_opts.index(o_act['estado']) if o_act['estado'] in estados_opts else 0
-                    o_e_est = st.selectbox("Cambiar Estado:", estados_opts, index=idx_est, key="o_e_est")
-                    o_e_falla = st.text_area("Falla / Notas:", value=o_act['descripcion_falla'], key="o_e_falla")
-                    o_e_costo = st.number_input("Editar Costo Inicial / Mano de Obra ($):", value=c_ini_act, key="o_e_costo")
+                    o_e_est = st.selectbox("Cambiar Estado:", estados_opts, index=idx_est, key=f"o_e_est_{o_sel_id}_{o_act['estado']}")
+                    o_e_falla = st.text_area("Falla / Notas:", value=o_act['descripcion_falla'], key=f"o_e_falla_{o_sel_id}_{o_act['descripcion_falla']}")
+                    o_e_costo = st.number_input("Editar Costo Inicial / Mano de Obra ($):", value=c_ini_act, key=f"o_e_costo_{o_sel_id}_{c_ini_act}")
 
                     btn_o1, btn_o2 = st.columns(2)
                     with btn_o1:
@@ -1140,9 +1140,9 @@ with col_tablero:
                 r_act = next((i for i in inventario_lista if i['id'] == r_sel_id), None)
 
                 if r_act:
-                    r_e_nom = st.text_input("Nombre Pieza", value=r_act['nombre'], key="r_e_nom")
-                    r_e_stk = st.number_input("Ajustar Stock", value=int(r_act['stock']), key="r_e_stk")
-                    r_e_prc = st.number_input("Ajustar Precio ($)", value=float(r_act['precio_unitario']), key="r_e_prc")
+                    r_e_nom = st.text_input("Nombre Pieza", value=r_act['nombre'], key=f"r_e_nom_{r_sel_id}_{r_act['nombre']}")
+                    r_e_stk = st.number_input("Ajustar Stock", value=int(r_act['stock']), key=f"r_e_stk_{r_sel_id}_{r_act['stock']}")
+                    r_e_prc = st.number_input("Ajustar Precio ($)", value=float(r_act['precio_unitario']), key=f"r_e_prc_{r_sel_id}_{r_act['precio_unitario']}")
 
                     btn_r1, btn_r2 = st.columns(2)
                     with btn_r1:
